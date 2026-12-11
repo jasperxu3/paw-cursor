@@ -1,6 +1,6 @@
 # 猫爪鼠标 paw-cursor · 项目事实
 
-把整台电脑的鼠标换成猫爪，可以选不同的猫爪。先做 Mac，再做 Windows。产品背景、阶段和任务在 Linear 项目「猫爪鼠标 paw-cursor｜Mac + Windows」（Yourpet 团队）；当前方案见 `docs/plans/v1.md`。
+把整台电脑的鼠标换成猫爪，可以选不同的猫爪。先做 Mac，再做 Windows。产品背景、阶段和任务在 Linear 项目「猫爪鼠标 paw-cursor｜Mac + Windows」（Yourpet 团队，P-YOU-19）；当前方案见 `docs/plans/v1.md`。
 
 ## 技术栈
 
