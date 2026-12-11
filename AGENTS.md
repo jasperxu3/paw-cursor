@@ -34,7 +34,7 @@
 
 ## 分支
 
-远程仓库：GitHub 私密仓库 `jasperxu3/paw-cursor`，默认分支 `main`，日常开发分支 `dev`。任务从 `origin/dev` 建独立工作区 `../paw-cursor-w-<任务>`，PR 合进 `dev`；`main` 只在阶段完成时合入，每次要设计师同意。
+远程仓库：GitHub 私密仓库 `jasperxu3/paw-cursor`，默认分支 `main`，日常开发分支 `dev`。每个阶段一个工作区 `../paw-cursor-w-m<阶段号>`（分支 `wip/m<阶段号>`，由编排方从 `origin/dev` 建），同一阶段的任务按顺序在里面做、各改各的目录，阶段审查通过后由编排方提交并 PR 合进 `dev`；`main` 只在阶段完成时合入，每次要设计师同意。
 
 ## Linear 怎么记
 
