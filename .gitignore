@@ -1,0 +1,21 @@
+.env
+.env.*
+.DS_Store
+
+# SwiftPM / Xcode
+.build/
+.swiftpm/
+build/
+DerivedData/
+*.xcodeproj/xcuserdata/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Agent 工具本地工作目录
+.run/
+.claude/
+.codex/
+.agents/
