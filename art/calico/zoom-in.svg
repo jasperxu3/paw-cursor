@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <defs>
+    <clipPath id="zoom-frame-clip">
+      <path d="M 10.65 4.95 C 9.35 3.10, 7.60 2.00, 6.45 2.45 C 5.30 2.90, 5.20 5.05, 5.75 7.40 A 9.00 9.00 0 1 0 21.25 7.40 C 21.80 5.05, 21.70 2.90, 20.55 2.45 C 19.40 2.00, 17.65 3.10, 16.35 4.95 A 9.00 9.00 0 0 0 10.65 4.95 Z"/>
+    </clipPath>
+    <clipPath id="zoom-handle-clip">
+      <path d="M 21.05 23.45 L 23.45 21.05 L 29.05 26.65 A 1.70 1.70 0 0 1 26.65 29.05 Z"/>
+    </clipPath>
+  </defs>
+  <line x1="19.5" y1="19.5" x2="22.6" y2="22.6" stroke="#5B2C0C" stroke-width="2.20" stroke-linecap="round"/>
+  <g clip-path="url(#zoom-handle-clip)">
+      <rect x="0" y="0" width="32" height="32" fill="#FFF7EC"/>
+      <path d="M 21.2 24.2 L 24.6 20.8 L 26.6 22.8 L 23.2 26.2 Z" fill="#FEA846"/>
+      <path d="M 24.2 27.2 L 27.6 23.8 L 30.2 26.4 L 26.8 29.8 Z" fill="#6B4226"/>
+  </g>
+  <path d="M 21.05 23.45 L 23.45 21.05 L 29.05 26.65 A 1.70 1.70 0 0 1 26.65 29.05 Z" fill="none" stroke="#5B2C0C" stroke-width="1.15" stroke-linejoin="round"/>
+  <g clip-path="url(#zoom-frame-clip)">
+      <rect x="0" y="0" width="32" height="32" fill="#FFF7EC"/>
+      <path d="M 4.0 0.5 L 13.0 0.5 L 12.2 7.5 C 9.5 8.5, 6.0 10.5, 4.0 13.0 Z" fill="#FEA846"/>
+      <path d="M 14.8 0.5 L 23.5 0.5 L 23.5 12.5 C 20.0 12.0, 17.2 9.5, 15.5 6.8 Z" fill="#6B4226"/>
+      <path d="M 3.5 15.5 C 6.2 15.8, 8.8 18.2, 10.2 22.8 L 3.5 22.8 Z" fill="#6B4226"/>
+      <path d="M 15.0 19.0 C 18.5 17.5, 21.5 15.0, 23.5 13.5 L 23.5 23.5 L 15.0 23.5 Z" fill="#FEA846"/>
+  </g>
+  <path d="M 9.25 5.40 C 8.45 4.25, 7.35 3.65, 6.75 3.92 C 6.20 4.20, 6.22 5.40, 6.65 6.80 Z" fill="#F9BC9D"/>
+  <path d="M 17.75 5.40 C 18.55 4.25, 19.65 3.65, 20.25 3.92 C 20.80 4.20, 20.78 5.40, 20.35 6.80 Z" fill="#F9BC9D"/>
+  <path d="M 10.65 4.95 C 9.35 3.10, 7.60 2.00, 6.45 2.45 C 5.30 2.90, 5.20 5.05, 5.75 7.40 A 9.00 9.00 0 1 0 21.25 7.40 C 21.80 5.05, 21.70 2.90, 20.55 2.45 C 19.40 2.00, 17.65 3.10, 16.35 4.95 A 9.00 9.00 0 0 0 10.65 4.95 Z" fill="none" stroke="#5B2C0C" stroke-width="1.15" stroke-linejoin="round"/>
+  <circle cx="13.5" cy="13.5" r="6.15" fill="#FFFBF2" fill-opacity="0.90" stroke="#5B2C0C" stroke-width="1.10"/>
+  <line x1="10.4" y1="13.5" x2="16.6" y2="13.5" stroke="#5B2C0C" stroke-width="1.85" stroke-linecap="round"/>
+  <line x1="13.5" y1="10.4" x2="13.5" y2="16.6" stroke="#5B2C0C" stroke-width="1.85" stroke-linecap="round"/>
+</svg>

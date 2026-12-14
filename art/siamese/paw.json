@@ -1,0 +1,181 @@
+{
+  "name": "暹罗爪",
+  "cursors": {
+    "arrow": {
+      "hotSpot": {
+        "x": 10,
+        "y": 10
+      },
+      "frameCount": 1,
+      "frameDuration": 0
+    },
+    "link": {
+      "hotSpot": {
+        "x": 8,
+        "y": 8
+      },
+      "frameCount": 1,
+      "frameDuration": 0
+    },
+    "text": {
+      "hotSpot": {
+        "x": 16,
+        "y": 16
+      },
+      "frameCount": 1,
+      "frameDuration": 0
+    },
+    "wait": {
+      "hotSpot": {
+        "x": 16,
+        "y": 16
+      },
+      "frameCount": 24,
+      "frameDuration": 0.05
+    },
+    "grab-open": {
+      "hotSpot": {
+        "x": 15,
+        "y": 15
+      },
+      "frameCount": 1,
+      "frameDuration": 0
+    },
+    "grab-closed": {
+      "hotSpot": {
+        "x": 15,
+        "y": 15
+      },
+      "frameCount": 1,
+      "frameDuration": 0
+    },
+    "resize-ew": {
+      "hotSpot": {
+        "x": 16,
+        "y": 16
+      },
+      "frameCount": 1,
+      "frameDuration": 0
+    },
+    "resize-ns": {
+      "hotSpot": {
+        "x": 16,
+        "y": 16
+      },
+      "frameCount": 1,
+      "frameDuration": 0
+    },
+    "resize-nwse": {
+      "hotSpot": {
+        "x": 16,
+        "y": 16
+      },
+      "frameCount": 1,
+      "frameDuration": 0
+    },
+    "resize-nesw": {
+      "hotSpot": {
+        "x": 16,
+        "y": 16
+      },
+      "frameCount": 1,
+      "frameDuration": 0
+    },
+    "not-allowed": {
+      "hotSpot": {
+        "x": 10,
+        "y": 10
+      },
+      "frameCount": 1,
+      "frameDuration": 0
+    },
+    "crosshair": {
+      "hotSpot": {
+        "x": 16,
+        "y": 16
+      },
+      "frameCount": 1,
+      "frameDuration": 0
+    },
+    "copy": {
+      "hotSpot": {
+        "x": 10,
+        "y": 10
+      },
+      "frameCount": 1,
+      "frameDuration": 0
+    },
+    "make-alias": {
+      "hotSpot": {
+        "x": 10,
+        "y": 10
+      },
+      "frameCount": 1,
+      "frameDuration": 0
+    },
+    "context-menu": {
+      "hotSpot": {
+        "x": 10,
+        "y": 10
+      },
+      "frameCount": 1,
+      "frameDuration": 0
+    },
+    "help": {
+      "hotSpot": {
+        "x": 10,
+        "y": 10
+      },
+      "frameCount": 1,
+      "frameDuration": 0
+    },
+    "zoom-in": {
+      "hotSpot": {
+        "x": 13,
+        "y": 13
+      },
+      "frameCount": 1,
+      "frameDuration": 0
+    },
+    "zoom-out": {
+      "hotSpot": {
+        "x": 13,
+        "y": 13
+      },
+      "frameCount": 1,
+      "frameDuration": 0
+    },
+    "text-vertical": {
+      "hotSpot": {
+        "x": 16,
+        "y": 16
+      },
+      "frameCount": 1,
+      "frameDuration": 0
+    },
+    "screenshot-selection": {
+      "hotSpot": {
+        "x": 16,
+        "y": 16
+      },
+      "frameCount": 1,
+      "frameDuration": 0
+    },
+    "screenshot-window": {
+      "hotSpot": {
+        "x": 16,
+        "y": 16
+      },
+      "frameCount": 1,
+      "frameDuration": 0
+    },
+    "poof": {
+      "hotSpot": {
+        "x": 10,
+        "y": 10
+      },
+      "frameCount": 1,
+      "frameDuration": 0
+    }
+  }
+}

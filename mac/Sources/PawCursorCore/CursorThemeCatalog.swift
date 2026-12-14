@@ -3,6 +3,12 @@ import Foundation
 /// Discovers built-in and user paw themes from folders compatible with the
 /// `art/<name>/` layout (`paw.json` plus PNGs).
 public enum CursorThemeCatalog {
+    /// Preferred display/packaging order for the eight built-in paws.
+    public static let recommendedBuiltInOrder = [
+        "orange", "black", "calico", "tuxedo", "blue-white",
+        "white", "silver-tabby", "siamese"
+    ]
+
     public struct Entry: Equatable, Sendable {
         public let id: String
         public let name: String
@@ -26,14 +32,20 @@ public enum CursorThemeCatalog {
         userDirectory: URL,
         fileManager: FileManager = .default
     ) -> [Entry] {
-        var builtInEntries: [Entry] = []
+        var builtInCandidates: [(index: Int, entry: Entry)] = []
         var seenIDs = Set<String>()
-        for directory in builtInDirectories {
+        for (index, directory) in builtInDirectories.enumerated() {
             let id = "builtin:\(directory.lastPathComponent)"
             guard seenIDs.insert(id).inserted,
                   let entry = loadEntry(directory, id: id, isBuiltIn: true) else { continue }
-            builtInEntries.append(entry)
+            builtInCandidates.append((index, entry))
         }
+        let builtInEntries = builtInCandidates.sorted { lhs, rhs in
+            let lhsRank = builtInRank(for: lhs.entry.directory)
+            let rhsRank = builtInRank(for: rhs.entry.directory)
+            if lhsRank != rhsRank { return lhsRank < rhsRank }
+            return lhs.index < rhs.index
+        }.map(\.entry)
 
         var userEntries: [Entry] = []
         if let entry = loadEntry(userDirectory, id: "user:default", isBuiltIn: false) {
@@ -57,6 +69,15 @@ public enum CursorThemeCatalog {
             return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
         }
         return builtInEntries + userEntries
+    }
+
+    /// Keeps the recommended built-in paws in friendly order even if a caller
+    /// passes bundle directories in filesystem order. Unknown built-ins keep
+    /// their relative input order after the known ones.
+    private static func builtInRank(for directory: URL) -> Int {
+        var name = directory.lastPathComponent
+        if name.hasSuffix(".cape") { name = String(name.dropLast(5)) }
+        return recommendedBuiltInOrder.firstIndex(of: name) ?? recommendedBuiltInOrder.count
     }
 
     private static func loadEntry(_ directory: URL, id: String, isBuiltIn: Bool) -> Entry? {

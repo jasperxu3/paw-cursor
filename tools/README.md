@@ -28,10 +28,16 @@ tools/.venv/bin/python -m unittest discover -s tools/tests -v
   加 `install.inf`（UTF-16LE）。Windows 角色对应关系：`arrow`→Arrow/Help/UpArrow/Pin/Person，
   `link`→Hand，`text`→IBeam/NWPen，`wait`→Wait/AppStarting，`crosshair`→crosshair，
   `grab-open`→Grab/SizeAll/Pan，`grab-closed`→Grabbing，`resize-*`→四个窗口缩放方向，
-  `not-allowed`→No。
+  `not-allowed`→No。主题含 `help` 状态时 Help 槽位使用 `help.cur`，缺失时回退
+  `arrow.cur`；标准 17 个 Windows 槽位顺序不变。其余基础/补充状态也各自输出 `.cur` 文件。
 
+输入支持 `docs/plans/v1.md` 第 2 节的全部 22 种状态（10 种补充状态可选）。
 生成后脚本会自动校验：`.cape` 文件夹结构、Mousecape plist 字段与帧条带尺寸、CUR/ANI
-文件头和帧数、每档热点、`install.inf` 引用、所有文件总计不超过 1 MiB。
+文件头和帧数、每档热点、`install.inf` 引用，以及体积上限。
+
+体积校验按单份输出分别计算：Mac `.cape` 文件夹、Mousecape `.mousecape.cape` 文件和
+Windows 文件夹各自不超过 1 MiB（22 状态 + 24 帧 `wait` 同时产出三份副本时，三者合计
+会超过 1 MiB，因此不再限制总和）。Mousecape 帧条带 PNG 使用优化压缩。
 
 ## Windows 文件来源
 

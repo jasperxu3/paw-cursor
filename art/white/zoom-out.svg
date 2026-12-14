@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <defs>
+    <clipPath id="zoom-frame-clip">
+      <path d="M 10.65 4.95 C 9.35 3.10, 7.60 2.00, 6.45 2.45 C 5.30 2.90, 5.20 5.05, 5.75 7.40 A 9.00 9.00 0 1 0 21.25 7.40 C 21.80 5.05, 21.70 2.90, 20.55 2.45 C 19.40 2.00, 17.65 3.10, 16.35 4.95 A 9.00 9.00 0 0 0 10.65 4.95 Z"/>
+    </clipPath>
+    <clipPath id="zoom-handle-clip">
+      <path d="M 21.05 23.45 L 23.45 21.05 L 29.05 26.65 A 1.70 1.70 0 0 1 26.65 29.05 Z"/>
+    </clipPath>
+  </defs>
+  <line x1="19.5" y1="19.5" x2="22.6" y2="22.6" stroke="#8F7D70" stroke-width="2.20" stroke-linecap="round"/>
+  <g clip-path="url(#zoom-handle-clip)">
+      <rect x="0" y="0" width="32" height="32" fill="#FFFBF5"/>
+      <path d="M 22.8 25.8 L 26.0 22.6 L 29.8 26.4 L 26.6 29.6 Z" fill="#FAD8DC" opacity="0.85"/>
+  </g>
+  <path d="M 21.05 23.45 L 23.45 21.05 L 29.05 26.65 A 1.70 1.70 0 0 1 26.65 29.05 Z" fill="none" stroke="#8F7D70" stroke-width="1.15" stroke-linejoin="round"/>
+  <g clip-path="url(#zoom-frame-clip)">
+      <rect x="0" y="0" width="32" height="32" fill="#FFFBF5"/>
+      <ellipse cx="6.2" cy="14.0" rx="2.0" ry="1.2" fill="#FAD8DC" opacity="0.80"/>
+      <ellipse cx="20.8" cy="14.0" rx="2.0" ry="1.2" fill="#FAD8DC" opacity="0.80"/>
+  </g>
+  <path d="M 9.25 5.40 C 8.45 4.25, 7.35 3.65, 6.75 3.92 C 6.20 4.20, 6.22 5.40, 6.65 6.80 Z" fill="#F8CDD3"/>
+  <path d="M 17.75 5.40 C 18.55 4.25, 19.65 3.65, 20.25 3.92 C 20.80 4.20, 20.78 5.40, 20.35 6.80 Z" fill="#F8CDD3"/>
+  <path d="M 10.65 4.95 C 9.35 3.10, 7.60 2.00, 6.45 2.45 C 5.30 2.90, 5.20 5.05, 5.75 7.40 A 9.00 9.00 0 1 0 21.25 7.40 C 21.80 5.05, 21.70 2.90, 20.55 2.45 C 19.40 2.00, 17.65 3.10, 16.35 4.95 A 9.00 9.00 0 0 0 10.65 4.95 Z" fill="none" stroke="#8F7D70" stroke-width="1.15" stroke-linejoin="round"/>
+  <circle cx="13.5" cy="13.5" r="6.15" fill="#FFFBF2" fill-opacity="0.90" stroke="#8F7D70" stroke-width="1.10"/>
+  <line x1="10.4" y1="13.5" x2="16.6" y2="13.5" stroke="#6F5E52" stroke-width="1.85" stroke-linecap="round"/>
+</svg>

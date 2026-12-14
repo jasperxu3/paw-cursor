@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <defs>
+    <clipPath id="shaft-clip">
+      <rect x="10.30" y="13.10" width="12.40" height="6.80"/>
+    </clipPath>
+  </defs>
+  <g transform="rotate(90 16.5 16.5)">
+    <g clip-path="url(#shaft-clip)">
+      <rect x="10.30" y="13.10" width="12.40" height="6.80" fill="#FFF7EC"/>
+      <rect x="12.80" y="12.30" width="2.00" height="8.40" rx="0.8" fill="#FEA846"/>
+      <rect x="18.20" y="12.30" width="2.00" height="8.40" rx="0.8" fill="#6B4226"/>
+    </g>
+    <rect x="10.30" y="13.10" width="12.40" height="6.80" fill="none" stroke="#5B2C0C" stroke-width="1.32" stroke-linejoin="round"/>
+    <path d="M 4.65 16.00 Q 3.95 16.50, 4.65 17.00 L 9.85 22.25 Q 10.30 22.70, 10.30 22.00 L 10.30 11.00 Q 10.30 10.30, 9.85 10.75 Z" fill="#FFF7EC" stroke="#5B2C0C" stroke-width="1.32" stroke-linejoin="round"/>
+    <path d="M 28.35 16.00 Q 29.05 16.50, 28.35 17.00 L 23.15 22.25 Q 22.70 22.70, 22.70 22.00 L 22.70 11.00 Q 22.70 10.30, 23.15 10.75 Z" fill="#FFF7EC" stroke="#5B2C0C" stroke-width="1.32" stroke-linejoin="round"/>
+  </g>
+</svg>

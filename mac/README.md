@@ -16,7 +16,8 @@ export CLANG_MODULE_CACHE_PATH="$PWD/.run/mac-app/module-cache"
 
 ## 菜单栏小应用
 
-一条命令打包、签名并生成压缩包（内置橘猫爪；压缩包超过 3 MB 会报错）：
+一条命令打包、签名并生成压缩包（按推荐顺序打入 `art/` 下全部 8 套内置猫爪，
+每套只带 `paw.json` 和 PNG；压缩包超过 12 MB 会报错）：
 
 ```sh
 mac/script/build-app.sh
@@ -25,7 +26,8 @@ open build/PawCursor.app
 
 `build/PawCursor.app` 常驻菜单栏。点开图标可以：
 
-- 选猫爪（内置「橘猫爪」，当前选中的打勾）；选中的猫爪会记住，下次打开应用自动换上。
+- 选猫爪（内置橘猫爪、黑猫爪、三花爪、奶牛猫爪、蓝白手套爪、白猫粉爪、银虎斑爪、暹罗爪，
+  按推荐顺序展示，当前选中的打勾）；选中的猫爪会记住，下次打开应用自动换上。
 - 「还原系统鼠标」立即恢复系统鼠标，并清除已选猫爪。
 - 「开机时启动」开关（`SMAppService.mainApp` 注册当前应用）。
 - 「退出」立即还原系统鼠标。
@@ -41,9 +43,12 @@ open build/PawCursor.app
 
 ## 命令行
 
-`validate` 只读 `paw.json` 和 PNG，支持全部 12 种状态（含 `wait` 8 帧动画）：
+`validate` 只读 `paw.json` 和 PNG，支持全部 22 种状态（12 种基础 + 10 种可选补充，
+含 `wait` 多帧动画）：
 `arrow`、`link`、`text`、`wait`、`grab-open`、`grab-closed`、`resize-ew`、`resize-ns`、
-`resize-nwse`、`resize-nesw`、`not-allowed`、`crosshair`。主题必须至少包含 `arrow`
+`resize-nwse`、`resize-nesw`、`not-allowed`、`crosshair`；补充状态为 `copy`、`make-alias`、
+`context-menu`、`help`、`zoom-in`、`zoom-out`、`text-vertical`、`screenshot-selection`、
+`screenshot-window`、`poof`，主题未提供时按语义回退到对应基础状态。主题必须至少包含 `arrow`
 和 `link`；包含其他状态时会一并换上。点击点以 32 × 32 pt 画布左上角为原点，时长单位为秒。
 每种状态至少有一个受支持的分辨率。动画在每个提供的分辨率下从 `-01` 开始连续编号。
 
@@ -55,14 +60,17 @@ open build/PawCursor.app
 .run/mac-app/build/debug/paw-cursor status
 ```
 
-`status` 只读 WindowServer，输出会按全部 12 种状态报告系统默认、本程序的图、保存的原图
+`status` 只读 WindowServer，输出会按除隐藏 `Empty` 外的全部 54 个系统光标槽位报告系统默认、本程序的图、保存的原图
 或无法识别的状态。`smoke-test` 先把原图、热点、帧数和尺寸写入
 `.run/mac-spike/cursor-session.plist`，换上后立即写回原图并逐个复核；即使某项写回失败，
 其余项也会继续。
 
 需要手动使用时，在图形会话中依次执行 `apply` 和 `restore`。换上后请保留当前仓库下的
 原图备份。若旧版留下已知的占位图且没有备份，macOS 27 上的 `restore` 会从 SkyLight 的
-只读系统资源为每个箭头别名单独取原图和热点；已经没有覆盖的名称只读回复核。
+只读系统资源为每个箭头别名单独取原图和热点，其余光标从
+`HIServices/Resources/cursors/<目录>/`（含 `macos27/` 覆写目录）读取原始 PDF/PNG 与帧信息；
+`com.apple.cursor.6` 复用系统 Arrow 原图，`counting*` 多帧动画按帧条带还原。
+已经没有覆盖的名称只读回复核。
 
 ```sh
 .run/mac-app/build/debug/paw-cursor apply art/orange

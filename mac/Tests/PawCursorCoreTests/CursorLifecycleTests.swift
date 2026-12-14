@@ -43,6 +43,30 @@ final class CursorLifecycleTests: XCTestCase {
         XCTAssertEqual(entries.first?.id, "user:default")
     }
 
+    func testThemeCatalogOrdersBuiltInPawsInRecommendedFriendlyOrder() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let names = [
+            "orange", "black", "calico", "tuxedo",
+            "blue-white", "white", "silver-tabby", "siamese"
+        ]
+        let scrambled = [names[7], names[3], names[0], names[5], names[1], names[4], names[2], names[6]]
+        let directories = scrambled.map { name in
+            root.appendingPathComponent("builtin/\(name).cape", isDirectory: true)
+        }
+        for (name, directory) in zip(scrambled, directories) {
+            try writeManifest(name: name, directory: directory)
+        }
+        let userPaws = root.appendingPathComponent("paws", isDirectory: true)
+        try writeManifest(name: "用户猫爪", directory: userPaws.appendingPathComponent("custom", isDirectory: true))
+
+        let entries = CursorThemeCatalog.discover(
+            builtInDirectories: directories, userDirectory: userPaws
+        )
+        XCTAssertEqual(entries.map(\.name), names + ["用户猫爪"])
+        XCTAssertEqual(entries.map(\.isBuiltIn), Array(repeating: true, count: 8) + [false])
+    }
+
     func testCursorKeeperReappliesAfterSimulatedDisplayWakeAndUserSwitchEvents() {
         var reapplications = 0
         let keeper = CursorKeeper { reapplications += 1 }

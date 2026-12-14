@@ -151,6 +151,13 @@ class BuildAssetsTests(unittest.TestCase):
         result = build_assets.verify_output(self.theme_out)
         self.assertEqual(result["windows_files"], ["arrow.cur", "wait.ani"])
         self.assertLessEqual(result["total_bytes"], build_assets.MAX_TOTAL_BYTES)
+        self.assertEqual(
+            result["mac_bytes"] + result["mousecape_bytes"] + result["windows_bytes"],
+            result["total_bytes"],
+        )
+        self.assertLessEqual(result["mac_bytes"], build_assets.MAX_PLATFORM_BYTES)
+        self.assertLessEqual(result["mousecape_bytes"], build_assets.MAX_PLATFORM_BYTES)
+        self.assertLessEqual(result["windows_bytes"], build_assets.MAX_PLATFORM_BYTES)
         with self.assertRaises(build_assets.VerifyError):
             build_assets.verify_output(self.theme_out, max_bytes=1)
 
@@ -284,7 +291,103 @@ class BuildAssetsTests(unittest.TestCase):
         theme_out = build_assets.build_theme(source, out_root)
         result = build_assets.verify_output(theme_out)
         self.assertLessEqual(result["total_bytes"], build_assets.MAX_TOTAL_BYTES)
+        self.assertLessEqual(result["mac_bytes"], build_assets.MAX_PLATFORM_BYTES)
+        self.assertLessEqual(result["mousecape_bytes"], build_assets.MAX_PLATFORM_BYTES)
+        self.assertLessEqual(result["windows_bytes"], build_assets.MAX_PLATFORM_BYTES)
         self.assertEqual(sorted(result["windows_files"]), ["arrow.cur", "link.cur"])
+
+    def test_all_22_states_with_24_frame_wait_and_windows_help_mapping(self):
+        self.assertEqual(set(build_assets.CURSOR_STATES), set(build_assets.MAC_CAPE_IDS))
+        self.assertEqual(len(build_assets.CURSOR_STATES), 22)
+        manifest = {}
+        specs = {}
+        for index, state in enumerate(build_assets.CURSOR_STATES):
+            if state == "wait":
+                manifest[state] = {
+                    "hotSpot": {"x": 16, "y": 16},
+                    "frameCount": 24,
+                    "frameDuration": 0.05,
+                }
+                specs[state] = {
+                    "frames": 24,
+                    "scales": (1, 2),
+                    "colors": [(255, 0, 0, 255), (0, 0, 255, 255)],
+                }
+            else:
+                manifest[state] = {
+                    "hotSpot": {"x": 8 + index % 8, "y": 8 + index % 8},
+                    "frameCount": 1,
+                    "frameDuration": 0,
+                }
+                specs[state] = {
+                    "frames": 1,
+                    "scales": (1, 2),
+                    "colors": [(index * 10 % 255, 20, 30, 255)],
+                }
+        theme = make_synthetic_theme(self.root / "all22", manifest, specs)
+        theme_out = build_assets.build_theme(theme, self.root / "all22-out")
+        result = build_assets.verify_output(theme_out)
+        self.assertEqual(len(result["windows_files"]), 22)
+        self.assertIn("wait.ani", result["windows_files"])
+        self.assertIn("help.cur", result["windows_files"])
+        self.assertLessEqual(result["mac_bytes"], build_assets.MAX_PLATFORM_BYTES)
+        self.assertLessEqual(result["mousecape_bytes"], build_assets.MAX_PLATFORM_BYTES)
+        self.assertLessEqual(result["windows_bytes"], build_assets.MAX_PLATFORM_BYTES)
+
+        mousecape_files = [
+            p for p in theme_out.iterdir() if p.is_file() and p.name.endswith(".cape")
+        ]
+        cape = plistlib.loads(mousecape_files[0].read_bytes())
+        self.assertNotIn("com.apple.coregraphics.Empty", cape["Cursors"])
+        for state in build_assets.CURSOR_STATES:
+            for identifier in build_assets.MAC_CAPE_IDS[state]:
+                self.assertIn(identifier, cape["Cursors"], f"{state}: {identifier}")
+
+        inf_text = (theme_out / "windows" / "install.inf").read_text(encoding="utf-16")
+        scheme_line = next(
+            line for line in inf_text.splitlines() if "Control Panel\\Cursors\\Schemes" in line
+        )
+        scheme_value = scheme_line.split(',"')[-1].strip().rstrip('"')
+        slots = scheme_value.split(",")
+        prefix = "%10%\\%CUR_DIR%\\%"
+        self.assertEqual(
+            slots,
+            [
+                f"{prefix}arrow%",
+                f"{prefix}help%",
+                f"{prefix}wait%",
+                f"{prefix}wait%",
+                f"{prefix}crosshair%",
+                f"{prefix}text%",
+                f"{prefix}text%",
+                f"{prefix}not-allowed%",
+                f"{prefix}resize-ns%",
+                f"{prefix}resize-ew%",
+                f"{prefix}resize-nwse%",
+                f"{prefix}resize-nesw%",
+                f"{prefix}grab-open%",
+                f"{prefix}arrow%",
+                f"{prefix}link%",
+                f"{prefix}arrow%",
+                f"{prefix}arrow%",
+            ],
+        )
+        self.assertEqual(slots[1], f"{prefix}help%")
+        self.assertIn('help = "help.cur"', inf_text)
+
+    def test_help_slot_falls_back_to_arrow_when_help_missing(self):
+        manifest = {
+            "arrow": {"hotSpot": {"x": 3, "y": 5}, "frameCount": 1, "frameDuration": 0},
+        }
+        specs = {"arrow": {"frames": 1, "scales": (1, 2), "colors": [(1, 2, 3, 255)]}}
+        theme = make_synthetic_theme(self.root / "nohelp", manifest, specs)
+        theme_out = build_assets.build_theme(theme, self.root / "nohelp-out")
+        inf_text = (theme_out / "windows" / "install.inf").read_text(encoding="utf-16")
+        scheme_line = next(
+            line for line in inf_text.splitlines() if "Control Panel\\Cursors\\Schemes" in line
+        )
+        slots = scheme_line.split(',"')[-1].strip().rstrip('"').split(",")
+        self.assertEqual(slots[1], "%10%\\%CUR_DIR%\\%arrow%")
 
 
 if __name__ == "__main__":

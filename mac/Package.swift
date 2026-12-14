@@ -13,6 +13,7 @@ let package = Package(
         .target(name: "PawCursorKit", dependencies: ["PawCursorCore"]),
         .executableTarget(name: "PawCursor", dependencies: ["PawCursorCore", "PawCursorKit"]),
         .executableTarget(name: "PawCursorApp", dependencies: ["PawCursorCore", "PawCursorKit"]),
-        .testTarget(name: "PawCursorCoreTests", dependencies: ["PawCursorCore"])
+        .testTarget(name: "PawCursorCoreTests", dependencies: ["PawCursorCore"]),
+        .testTarget(name: "PawCursorKitTests", dependencies: ["PawCursorCore", "PawCursorKit"])
     ]
 )
