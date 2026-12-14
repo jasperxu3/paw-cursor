@@ -1,0 +1,41 @@
+# 出图脚本：一套猫爪 → Mac `.cape` + Windows `.cur`/`.ani`
+
+输入是 `docs/plans/v1.md` 第 2 节规定的 `art/<猫爪名>/` 文件夹；换一套猫爪只换命令里的文件夹，命令不变。
+
+## 安装与运行
+
+在仓库根目录运行。依赖装在 `tools/.venv`，不装系统 Python：
+
+```sh
+python3 -m venv tools/.venv
+tools/.venv/bin/python -m pip install -r tools/requirements.txt
+tools/.venv/bin/python tools/build_assets.py art/orange --out build
+tools/.venv/bin/python tools/build_assets.py --verify build/orange
+tools/.venv/bin/python -m unittest discover -s tools/tests -v
+```
+
+默认输出根目录是 `build/`，最终结果在 `build/<输入文件夹名>/`（不进 git）。
+
+## 生成内容
+
+`build/<猫爪名>/` 下：
+
+- `<显示名>.cape/`：文件夹，内含 `paw.json` 和所有状态、所有分辨率的 PNG。Mac 打样工具
+  `paw-cursor validate/apply/...` 现在读的是这种文件夹，所以可以直接读入校验或换上。
+- `<显示名>.mousecape.cape`：同一套图的 Mousecape 通用 `.cape` 二进制 plist（决定 0001），
+  包含 `Cursors`、各状态热点、帧数、帧时长和垂直帧条带 PNG，供 Mousecape 或后续 Mac 应用使用。
+- `windows/`：每个状态一个 `.cur`（多帧状态为 `.ani`，含 32/64 px 与热点），
+  加 `install.inf`（UTF-16LE）。Windows 角色对应关系：`arrow`→Arrow/Help/UpArrow/Pin/Person，
+  `link`→Hand，`text`→IBeam/NWPen，`wait`→Wait/AppStarting，`crosshair`→crosshair，
+  `grab-open`→Grab/SizeAll/Pan，`grab-closed`→Grabbing，`resize-*`→四个窗口缩放方向，
+  `not-allowed`→No。
+
+生成后脚本会自动校验：`.cape` 文件夹结构、Mousecape plist 字段与帧条带尺寸、CUR/ANI
+文件头和帧数、每档热点、`install.inf` 引用、所有文件总计不超过 1 MiB。
+
+## Windows 文件来源
+
+`.cur`/`.ani` 编码使用 [ful1e5/clickgen](https://github.com/ful1e5/clickgen)（MIT），
+`install.inf` 的布局也按其 `packer/windows.py` 模板改写（MIT），已在 `build_assets.py` 注明；
+未使用 Mousecape 或 capeify 的代码。Mousecape 光标数字 ID 对照参考了 Chromium
+`webcursor_mac.mm` 的 CoreCursor 枚举（BSD 式许可）和系统的 `CGSCursorNameForSystemCursor`。

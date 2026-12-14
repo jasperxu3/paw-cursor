@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import PawCursorCore
+import PawCursorKit
 
 @main
 struct CLI {
@@ -18,12 +19,12 @@ struct CLI {
             case "apply" where arguments.count == 2:
                 let theme = try loadTheme(arguments[1])
                 try WindowServer().apply(theme)
-                print("已换上 \(theme.name)，两种光标均已从 WindowServer 读回")
+                print("已换上 \(theme.name)，\(theme.cursors.count) 种光标均已从 WindowServer 读回")
             case "status" where arguments.count == 1 || arguments == ["status", "--detail"]:
                 try WindowServer().printStatus(detail: arguments.count == 2)
             case "restore" where arguments.count == 1:
                 try WindowServer().restore()
-                print("已还原并复核系统箭头和链接手")
+                print("已还原并复核系统鼠标")
             case "smoke-test" where arguments.count == 2:
                 let theme = try loadTheme(arguments[1])
                 try WindowServer().smokeTest(theme)

@@ -6,7 +6,7 @@ import PawCursorCore
 // https://github.com/tonsky/macos-cursors-comic-book/blob/main/launchagent/capeapply.m
 // Readback ABI reference: https://github.com/NUIKit/CGSInternal/blob/master/CGSCursor.h
 @MainActor
-final class WindowServer {
+public final class WindowServer {
     private typealias MainConnection = @convention(c) () -> Int32
     private typealias CursorName = @convention(c) (Int32) -> UnsafePointer<CChar>?
     private typealias Register = @convention(c) (
@@ -24,14 +24,23 @@ final class WindowServer {
         case unavailable(Int32)
     }
 
+    private let sessionURL: URL
     private let connection: Int32
     private let register: Register
     private let copyImages: CopyImages
     private let dockOverride: DockOverride
+    private let cursorIDs: [String: Int32]
     private let arrowIDs: [String: Int32]
+    private let ibeamIDs: [String: Int32]
     private var arrows: [String] { arrowIDs.keys.sorted() }
+    private var ibeams: [String] { ibeamIDs.keys.sorted() }
 
-    init() throws {
+    public convenience init() throws {
+        try self.init(sessionURL: CursorSession.defaultURL)
+    }
+
+    public init(sessionURL: URL) throws {
+        self.sessionURL = sessionURL
         _ = NSApplication.shared
         guard let library = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY) else {
             throw WindowServerError("无法加载 SkyLight")
@@ -53,24 +62,28 @@ final class WindowServer {
         register = try load("CGSRegisterCursorWithImages", as: Register.self)
         copyImages = try load("CGSCopyRegisteredCursorImages", as: CopyImages.self)
         dockOverride = try load("CGSSetDockCursorOverride", as: DockOverride.self)
-        var discovered: [String: Int32] = ["com.apple.coregraphics.Arrow": 0]
+        var discovered: [String: Int32] = [:]
         for cursor in 0..<128 {
             guard let name = nameForCursor(Int32(cursor)) else { continue }
             let value = String(cString: name)
-            if value.hasPrefix("com.apple.coregraphics.Arrow") { discovered[value] = Int32(cursor) }
+            if value.hasPrefix("com.apple.") { discovered[value] = Int32(cursor) }
         }
-        arrowIDs = discovered
+        cursorIDs = discovered
+        var discoveredArrows = discovered.filter { $0.key.hasPrefix("com.apple.coregraphics.Arrow") }
+        if discoveredArrows["com.apple.coregraphics.Arrow"] == nil {
+            discoveredArrows["com.apple.coregraphics.Arrow"] = 0
+        }
+        arrowIDs = discoveredArrows
+        ibeamIDs = discovered.filter { $0.key.lowercased().contains("ibeam") }
     }
 
     private func names(for kind: CursorKind) -> [String] {
-        switch kind {
-        case .arrow: arrows
-        case .link: ["com.apple.cursor.13"]
-        default: []
-        }
+        CursorSystemMapping.names(for: kind, arrowAliases: arrows, ibeamAliases: ibeams)
     }
 
-    private var supportedNames: [String] { arrows + names(for: .link) }
+    private var supportedNames: [String] {
+        CursorSystemMapping.allNames(arrowAliases: arrows, ibeamAliases: ibeams)
+    }
 
     private lazy var missingCode: Int32? = {
         // The API does not document a portable "not registered" error. Ask
@@ -96,13 +109,60 @@ final class WindowServer {
         return .image(CursorImage(size: size, hotSpot: hotSpot, frames: frames, duration: duration, images: images))
     }
 
+    private func privateCursor(_ selectorName: String) -> NSCursor? {
+        let selector = NSSelectorFromString(selectorName)
+        guard NSCursor.responds(to: selector), let result = NSCursor.perform(selector) else { return nil }
+        return result.takeUnretainedValue() as? NSCursor
+    }
+
     private func stock(named name: String) throws -> CursorImage {
-        if let id = arrowIDs[name], ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 27 {
-            return try StockCursorAsset.arrow(id: id)
+        if ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 27 {
+            var stockID = cursorIDs[name]
+            if stockID == nil, name == CursorSystemMapping.browserArrowAlias {
+                stockID = arrowIDs["com.apple.coregraphics.Arrow"]
+            }
+            if stockID == nil, name == CursorSystemMapping.browserIBeamAlias {
+                stockID = ibeamIDs["com.apple.coregraphics.IBeam"]
+            }
+            if stockID == nil, name == "com.apple.cursor.4" {
+                stockID = cursorIDs["com.apple.coregraphics.Wait"]
+            }
+            if let stockID, let image = try? StockCursorAsset.image(id: stockID) {
+                return image
+            }
         }
-        if name == "com.apple.cursor.13" { return try CursorImage(stock: .pointingHand) }
-        if name == "com.apple.coregraphics.ArrowCtx" { return try CursorImage(stock: .contextualMenu) }
-        return try CursorImage(stock: .arrow)
+        if arrowIDs[name] != nil || name == CursorSystemMapping.browserArrowAlias {
+            if name == "com.apple.coregraphics.ArrowCtx" { return try CursorImage(stock: .contextualMenu) }
+            return try CursorImage(stock: .arrow)
+        }
+        if ibeamIDs[name] != nil || name == CursorSystemMapping.browserIBeamAlias
+            || name == "com.apple.coregraphics.IBeam" {
+            return try CursorImage(stock: .iBeam)
+        }
+        switch name {
+        case "com.apple.cursor.13":
+            return try CursorImage(stock: .pointingHand)
+        case "com.apple.cursor.4", "com.apple.coregraphics.Wait":
+            return try CursorImage(stock: privateCursor("busyButClickableCursor") ?? .operationNotAllowed)
+        case "com.apple.cursor.12":
+            return try CursorImage(stock: .openHand)
+        case "com.apple.cursor.11":
+            return try CursorImage(stock: .closedHand)
+        case "com.apple.cursor.28":
+            return try CursorImage(stock: privateCursor("_windowResizeEastWestCursor") ?? .resizeLeftRight)
+        case "com.apple.cursor.32":
+            return try CursorImage(stock: privateCursor("_windowResizeNorthSouthCursor") ?? .resizeUpDown)
+        case "com.apple.cursor.34":
+            return try CursorImage(stock: privateCursor("_windowResizeNorthWestSouthEastCursor") ?? .resizeLeftRight)
+        case "com.apple.cursor.30":
+            return try CursorImage(stock: privateCursor("_windowResizeNorthEastSouthWestCursor") ?? .resizeLeftRight)
+        case "com.apple.cursor.3":
+            return try CursorImage(stock: .operationNotAllowed)
+        case "com.apple.cursor.20":
+            return try CursorImage(stock: .crosshair)
+        default:
+            throw WindowServerError("没有 \(name) 的系统原图")
+        }
     }
 
     private func stockReadBackCandidates(named name: String) throws -> [CursorImage] {
@@ -137,11 +197,16 @@ final class WindowServer {
         return themeImages(placeholder)
     }
 
-    private func prepareBackup() throws -> CursorSession {
-        let previous = try CursorSession.load()
+    private func prepareBackup(targetNames: Set<String>) throws -> CursorSession {
+        let previous = try CursorSession.load(from: sessionURL)
         let placeholder = placeholderImages
         var entries: [String: CursorSession.Entry] = [:]
-        for name in supportedNames {
+        if let previous {
+            for (name, entry) in previous.entries where !targetNames.contains(name) {
+                entries[name] = entry
+            }
+        }
+        for name in supportedNames where targetNames.contains(name) {
             switch try lookup(name) {
             case .image(let current):
                 let currentSignature = try current.signature()
@@ -174,7 +239,7 @@ final class WindowServer {
             }
         }
         let backup = CursorSession(entries: entries)
-        try backup.save()
+        try backup.save(to: sessionURL)
         return backup
     }
 
@@ -206,14 +271,15 @@ final class WindowServer {
         }
     }
 
-    func apply(_ theme: CursorTheme) throws {
+    public func apply(_ theme: CursorTheme) throws {
         let requested = Set(theme.cursors.map(\.kind))
-        guard requested == Set([.arrow, .link]) else {
-            throw WindowServerError("打样工具只应用 arrow 和 link，主题必须同时包含这两项")
+        guard requested.contains(.arrow), requested.contains(.link) else {
+            throw WindowServerError("主题必须同时包含 arrow 和 link")
         }
 
         let images = themeImages(theme)
-        let registrations = try supportedNames.reduce(
+        let targetNames = CursorKind.allCases.filter(requested.contains).flatMap { names(for: $0) }
+        let registrations = try targetNames.reduce(
             into: [String: (image: CursorImage, signature: CursorImage.Signature)]()
         ) { result, name in
             guard let image = images[name] else {
@@ -221,14 +287,14 @@ final class WindowServer {
             }
             result[name] = try (image: image, signature: image.signature())
         }
-        let backup = try prepareBackup()
+        let backup = try prepareBackup(targetNames: Set(targetNames))
 
         // Arrow can read back through ArrowS. Finish writing every alias
         // before comparing any of them to the theme, and commit the new
         // theme signature only after every install and verify succeeds.
         do {
             try CursorApply.run(
-                names: supportedNames,
+                names: targetNames,
                 install: { name in
                     guard let entry = registrations[name] else {
                         throw WindowServerError("光标素材缺少 \(name)")
@@ -253,13 +319,14 @@ final class WindowServer {
                     }
                 },
                 commit: {
-                    let committed = try backup.entries.reduce(into: [String: CursorSession.Entry]()) { result, pair in
-                        guard let entry = registrations[pair.key] else {
-                            throw WindowServerError("光标素材缺少 \(pair.key)")
+                    var committed = backup.entries
+                    for (name, registration) in registrations {
+                        guard let entry = backup.entries[name] else {
+                            throw WindowServerError("没有 \(name) 的换上前备份")
                         }
-                        result[pair.key] = pair.value.committing(theme: entry.signature)
+                        committed[name] = entry.committing(theme: registration.signature)
                     }
-                    try CursorSession(entries: committed).save()
+                    try CursorSession(entries: committed).save(to: sessionURL)
                 },
                 rollback: { names in
                     restore(backup, names: names)
@@ -355,10 +422,10 @@ final class WindowServer {
         return "\(result.name)：\(state)\(detail)"
     }
 
-    func restore() throws {
+    public func restore() throws {
         let results: [CursorRestoration.Result]
-        if let backup = try CursorSession.load() {
-            results = restore(backup, names: supportedNames)
+        if let backup = try CursorSession.load(from: sessionURL) {
+            results = restore(backup, names: backup.entries.keys.sorted())
         } else {
             results = recoverLegacyPlaceholder()
         }
@@ -369,10 +436,21 @@ final class WindowServer {
         print(report)
     }
 
-    func printStatus(detail: Bool) {
+    private func kindLabel(for name: String) -> String {
+        guard let kind = CursorSystemMapping.kind(
+            for: name, arrowAliases: arrows, ibeamAliases: ibeams
+        ) else { return "光标" }
+        switch kind {
+        case .arrow: return "箭头"
+        case .link: return "链接手"
+        default: return kind.rawValue
+        }
+    }
+
+    public func printStatus(detail: Bool) {
         let backup: CursorSession?
         do {
-            backup = try CursorSession.load()
+            backup = try CursorSession.load(from: sessionURL)
         } catch {
             backup = nil
             print("无法读取本程序的记录：\(error.localizedDescription)")
@@ -380,7 +458,7 @@ final class WindowServer {
 
         let placeholder = placeholderImages
         for name in supportedNames {
-            let kind = arrows.contains(name) ? "箭头" : "链接手"
+            let kind = kindLabel(for: name)
             do {
                 let label: String
                 let observed = try lookup(name)
@@ -418,13 +496,13 @@ final class WindowServer {
         }
     }
 
-    func smokeTest(_ theme: CursorTheme) throws {
+    public func smokeTest(_ theme: CursorTheme) throws {
         try apply(theme)
         try restore()
     }
 }
 
-struct WindowServerError: LocalizedError {
-    let errorDescription: String?
-    init(_ message: String) { errorDescription = message }
+public struct WindowServerError: LocalizedError {
+    public let errorDescription: String?
+    public init(_ message: String) { errorDescription = message }
 }
