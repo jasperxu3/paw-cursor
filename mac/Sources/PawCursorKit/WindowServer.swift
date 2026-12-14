@@ -69,7 +69,10 @@ public final class WindowServer {
             if value.hasPrefix("com.apple.") { discovered[value] = Int32(cursor) }
         }
         cursorIDs = discovered
-        var discoveredArrows = discovered.filter { $0.key.hasPrefix("com.apple.coregraphics.Arrow") }
+        var discoveredArrows = discovered.filter {
+            $0.key.hasPrefix("com.apple.coregraphics.Arrow")
+                && $0.key != CursorSystemMapping.arrowContextMenuIdentifier
+        }
         if discoveredArrows["com.apple.coregraphics.Arrow"] == nil {
             discoveredArrows["com.apple.coregraphics.Arrow"] = 0
         }
@@ -116,27 +119,22 @@ public final class WindowServer {
     }
 
     private func stock(named name: String) throws -> CursorImage {
-        if ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 27 {
-            var stockID = cursorIDs[name]
-            if stockID == nil, name == CursorSystemMapping.browserArrowAlias {
-                stockID = arrowIDs["com.apple.coregraphics.Arrow"]
-            }
-            if stockID == nil, name == CursorSystemMapping.browserIBeamAlias {
-                stockID = ibeamIDs["com.apple.coregraphics.IBeam"]
-            }
-            if stockID == nil, name == "com.apple.cursor.4" {
-                stockID = cursorIDs["com.apple.coregraphics.Wait"]
-            }
-            if let stockID, let image = try? StockCursorAsset.image(id: stockID) {
-                return image
-            }
+        if name == CursorSystemMapping.hiddenIdentifier {
+            throw WindowServerError("隐藏光标 Empty 不参与备份和替换")
         }
-        if arrowIDs[name] != nil || name == CursorSystemMapping.browserArrowAlias {
+        if let image = try? StockCursorAsset.image(named: name) {
+            return image
+        }
+        if arrowIDs[name] != nil || name == CursorSystemMapping.browserArrowAlias
+            || name == "com.apple.cursor.6" || name == "com.apple.coregraphics.Arrow"
+            || name == "com.apple.coregraphics.ArrowS" {
             if name == "com.apple.coregraphics.ArrowCtx" { return try CursorImage(stock: .contextualMenu) }
             return try CursorImage(stock: .arrow)
         }
         if ibeamIDs[name] != nil || name == CursorSystemMapping.browserIBeamAlias
-            || name == "com.apple.coregraphics.IBeam" {
+            || name == "com.apple.coregraphics.IBeam"
+            || name == "com.apple.coregraphics.IBeamS"
+            || name == "com.apple.coregraphics.IBeamXOR" {
             return try CursorImage(stock: .iBeam)
         }
         switch name {
@@ -179,14 +177,28 @@ public final class WindowServer {
         }
     }
 
-    private func themeImages(_ theme: CursorTheme) -> [String: CursorImage] {
+    private func themeImages(_ theme: CursorTheme, includeFallbacks: Bool = true) -> [String: CursorImage] {
         var images: [String: CursorImage] = [:]
-        for artwork in theme.cursors {
-            let appearance = CursorImage(
-                size: CursorTheme.pointSize, hotSpot: artwork.hotSpot, frames: artwork.frameCount,
-                duration: artwork.frameDuration, images: artwork.representations
-            )
-            for name in names(for: artwork.kind) { images[name] = appearance }
+        var appearances: [CursorKind: CursorImage] = [:]
+        for kind in CursorKind.allCases {
+            let artwork: CursorArtwork?
+            if includeFallbacks {
+                artwork = theme.artwork(for: kind)
+            } else {
+                artwork = theme.cursors.first(where: { $0.kind == kind })
+            }
+            guard let artwork else { continue }
+            let appearance: CursorImage
+            if let cached = appearances[artwork.kind] {
+                appearance = cached
+            } else {
+                appearance = CursorImage(
+                    size: CursorTheme.pointSize, hotSpot: artwork.hotSpot, frames: artwork.frameCount,
+                    duration: artwork.frameDuration, images: artwork.representations
+                )
+                appearances[artwork.kind] = appearance
+            }
+            for name in names(for: kind) { images[name] = appearance }
         }
         return images
     }
@@ -194,10 +206,59 @@ public final class WindowServer {
     private var placeholderImages: [String: CursorImage] {
         let url = URL(fileURLWithPath: "art/placeholder", isDirectory: true)
         guard let placeholder = try? CursorTheme(directory: url) else { return [:] }
-        return themeImages(placeholder)
+        return themeImages(placeholder, includeFallbacks: false)
     }
 
-    private func prepareBackup(targetNames: Set<String>) throws -> CursorSession {
+    private func orderedNames(for images: [String: CursorImage]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for kind in CursorKind.allCases {
+            for name in names(for: kind)
+            where images[name] != nil && seen.insert(name).inserted {
+                result.append(name)
+            }
+        }
+        return result
+    }
+
+    private func backupEntry(
+        for name: String, previous: CursorSession?, placeholder: [String: CursorImage]
+    ) throws -> CursorSession.Entry {
+        switch try lookup(name) {
+        case .image(let current):
+            let currentSignature = try current.signature()
+            if let old = previous?.entries[name], old.theme?.matches(currentSignature) == true {
+                return CursorSession.Entry(
+                    before: old.before, wasSystemDefault: old.wasSystemDefault, theme: old.theme
+                )
+            } else if try placeholder[name]?.signature().matches(currentSignature) == true {
+                // The original spike could leave the known placeholder set
+                // without a saved original. Capture the system cursor now.
+                let original = try stock(named: name)
+                guard try !original.signature().matches(currentSignature) else {
+                    throw WindowServerError("无法区分 \(name) 的系统图和遗留占位图，未建立备份")
+                }
+                return try CursorSession.Entry(
+                    before: CursorImage.Backup(original), wasSystemDefault: true, theme: nil
+                )
+            } else {
+                let matchesSystem = (try? matchesStock(currentSignature, named: name)) == true
+                return try CursorSession.Entry(
+                    before: CursorImage.Backup(current), wasSystemDefault: matchesSystem, theme: nil
+                )
+            }
+        case .unavailable(let code) where code == missingCode:
+            return try CursorSession.Entry(
+                before: CursorImage.Backup(stock(named: name)), wasSystemDefault: true, theme: nil
+            )
+        case .unavailable(let code):
+            throw WindowServerError("无法在换上前备份 \(name)（\(code)）")
+        }
+    }
+
+    private func prepareBackup(
+        targetNames: Set<String>, orderedNames: [String]
+    ) throws -> (backup: CursorSession, activeNames: [String]) {
         let previous = try CursorSession.load(from: sessionURL)
         let placeholder = placeholderImages
         var entries: [String: CursorSession.Entry] = [:]
@@ -206,41 +267,23 @@ public final class WindowServer {
                 entries[name] = entry
             }
         }
-        for name in supportedNames where targetNames.contains(name) {
-            switch try lookup(name) {
-            case .image(let current):
-                let currentSignature = try current.signature()
-                if let old = previous?.entries[name], old.theme?.matches(currentSignature) == true {
-                    entries[name] = CursorSession.Entry(
-                        before: old.before, wasSystemDefault: old.wasSystemDefault, theme: old.theme
-                    )
-                } else if try placeholder[name]?.signature().matches(currentSignature) == true {
-                    // The original spike could leave the known placeholder set
-                    // without a saved original. Capture the system cursor now.
-                    let original = try stock(named: name)
-                    guard try !original.signature().matches(currentSignature) else {
-                        throw WindowServerError("无法区分 \(name) 的系统图和遗留占位图，未建立备份")
-                    }
-                    entries[name] = try CursorSession.Entry(
-                        before: CursorImage.Backup(original), wasSystemDefault: true, theme: nil
-                    )
-                } else {
-                    let matchesSystem = (try? matchesStock(currentSignature, named: name)) == true
-                    entries[name] = try CursorSession.Entry(
-                        before: CursorImage.Backup(current), wasSystemDefault: matchesSystem, theme: nil
-                    )
-                }
-            case .unavailable(let code) where code == missingCode:
-                entries[name] = try CursorSession.Entry(
-                    before: CursorImage.Backup(stock(named: name)), wasSystemDefault: true, theme: nil
+        for name in orderedNames where targetNames.contains(name) {
+            do {
+                entries[name] = try backupEntry(
+                    for: name, previous: previous, placeholder: placeholder
                 )
-            case .unavailable(let code):
-                throw WindowServerError("无法在换上前备份 \(name)（\(code)）")
+            } catch {
+                // If one slot has no readable original on this OS version,
+                // skip that single slot instead of failing the whole apply.
+                if let old = previous?.entries[name] {
+                    entries[name] = old
+                }
             }
         }
         let backup = CursorSession(entries: entries)
         try backup.save(to: sessionURL)
-        return backup
+        let activeNames = orderedNames.filter { entries[$0] != nil }
+        return (backup, activeNames)
     }
 
     private func install(_ image: CursorImage, named name: String) throws {
@@ -278,8 +321,14 @@ public final class WindowServer {
         }
 
         let images = themeImages(theme)
-        let targetNames = CursorKind.allCases.filter(requested.contains).flatMap { names(for: $0) }
-        let registrations = try targetNames.reduce(
+        let targetNames = orderedNames(for: images)
+        let (backup, activeNames) = try prepareBackup(
+            targetNames: Set(targetNames), orderedNames: targetNames
+        )
+        guard !activeNames.isEmpty else {
+            throw WindowServerError("没有可换上的系统光标槽位")
+        }
+        let registrations = try activeNames.reduce(
             into: [String: (image: CursorImage, signature: CursorImage.Signature)]()
         ) { result, name in
             guard let image = images[name] else {
@@ -287,14 +336,13 @@ public final class WindowServer {
             }
             result[name] = try (image: image, signature: image.signature())
         }
-        let backup = try prepareBackup(targetNames: Set(targetNames))
 
         // Arrow can read back through ArrowS. Finish writing every alias
         // before comparing any of them to the theme, and commit the new
         // theme signature only after every install and verify succeeds.
         do {
             try CursorApply.run(
-                names: targetNames,
+                names: activeNames,
                 install: { name in
                     guard let entry = registrations[name] else {
                         throw WindowServerError("光标素材缺少 \(name)")

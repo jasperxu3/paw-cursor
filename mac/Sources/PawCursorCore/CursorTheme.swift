@@ -3,7 +3,7 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-public enum CursorKind: String, CaseIterable {
+public enum CursorKind: String, CaseIterable, Sendable {
     case arrow, link, text, wait, crosshair
     case grabOpen = "grab-open"
     case grabClosed = "grab-closed"
@@ -12,6 +12,45 @@ public enum CursorKind: String, CaseIterable {
     case resizeNWSE = "resize-nwse"
     case resizeNESW = "resize-nesw"
     case notAllowed = "not-allowed"
+    case copy
+    case makeAlias = "make-alias"
+    case contextMenu = "context-menu"
+    case help
+    case zoomIn = "zoom-in"
+    case zoomOut = "zoom-out"
+    case textVertical = "text-vertical"
+    case screenshotSelection = "screenshot-selection"
+    case screenshotWindow = "screenshot-window"
+    case poof
+
+    public static let baseKinds: [CursorKind] = [
+        .arrow, .link, .text, .wait, .crosshair,
+        .grabOpen, .grabClosed, .resizeEW, .resizeNS,
+        .resizeNWSE, .resizeNESW, .notAllowed
+    ]
+
+    public static let supplementalKinds: [CursorKind] = [
+        .copy, .makeAlias, .contextMenu, .help, .zoomIn, .zoomOut,
+        .textVertical, .screenshotSelection, .screenshotWindow, .poof
+    ]
+
+    /// Supplemental states fall back to the semantic base state when a theme
+    /// does not provide dedicated artwork for them.
+    public var fallback: CursorKind? {
+        switch self {
+        case .copy, .makeAlias, .contextMenu, .help, .zoomIn, .zoomOut,
+             .screenshotWindow, .poof:
+            return .arrow
+        case .textVertical:
+            return .text
+        case .screenshotSelection:
+            return .crosshair
+        default:
+            return nil
+        }
+    }
+
+    public var isSupplemental: Bool { fallback != nil }
 }
 
 public struct CursorArtwork {
@@ -28,6 +67,14 @@ public struct CursorTheme {
 
     public let name: String
     public let cursors: [CursorArtwork]
+
+    public func artwork(for kind: CursorKind) -> CursorArtwork? {
+        if let own = cursors.first(where: { $0.kind == kind }) {
+            return own
+        }
+        guard let fallback = kind.fallback else { return nil }
+        return cursors.first(where: { $0.kind == fallback })
+    }
 
     private struct Manifest: Decodable {
         let name: String

@@ -63,7 +63,7 @@ final class CursorThemeTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: directory) }
 
-        let states = CursorKind.allCases
+        let states = CursorKind.baseKinds
         var cursorEntries: [String] = []
         for kind in states {
             let frames = kind == .wait ? 8 : 1
@@ -88,6 +88,57 @@ final class CursorThemeTests: XCTestCase {
         XCTAssertEqual(wait.frameCount, 8)
         XCTAssertEqual(wait.frameDuration, 0.14)
         XCTAssertEqual(wait.representations.map(\.height), [32 * 8])
+    }
+
+    func testLoadsAllTwentyTwoStatesIncludingSupplementalStates() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        var cursorEntries: [String] = []
+        for kind in CursorKind.allCases {
+            cursorEntries.append(
+                "\"\(kind.rawValue)\": {\"hotSpot\": {\"x\": 12, \"y\": 12}, \"frameCount\": 1, \"frameDuration\": 0}"
+            )
+            try writeImage("\(kind.rawValue)@1x.png", in: directory)
+        }
+        let manifest = "{\"name\": \"All 22\", \"cursors\": {\(cursorEntries.joined(separator: ","))}}"
+        try Data(manifest.utf8).write(to: directory.appendingPathComponent("paw.json"))
+
+        let theme = try CursorTheme(directory: directory)
+        XCTAssertEqual(theme.cursors.count, 22)
+        XCTAssertEqual(Set(theme.cursors.map(\.kind)), Set(CursorKind.allCases))
+        XCTAssertEqual(CursorKind.baseKinds.count, 12)
+        XCTAssertEqual(CursorKind.supplementalKinds.count, 10)
+        for kind in CursorKind.allCases {
+            XCTAssertEqual(theme.artwork(for: kind)?.kind, kind, kind.rawValue)
+        }
+    }
+
+    func testMissingSupplementalStatesFallBackToSemanticBaseArtwork() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let baseKinds: [CursorKind] = [.arrow, .text, .crosshair]
+        let cursorEntries = baseKinds.map {
+            "\"\($0.rawValue)\": {\"hotSpot\": {\"x\": 12, \"y\": 12}, \"frameCount\": 1, \"frameDuration\": 0}"
+        }
+        let manifest = "{\"name\": \"Base Only\", \"cursors\": {\(cursorEntries.joined(separator: ","))}}"
+        try Data(manifest.utf8).write(to: directory.appendingPathComponent("paw.json"))
+        for kind in baseKinds {
+            try writeImage("\(kind.rawValue)@1x.png", in: directory)
+        }
+
+        let theme = try CursorTheme(directory: directory)
+        XCTAssertEqual(theme.cursors.count, 3)
+        for kind in [CursorKind.copy, .makeAlias, .contextMenu, .help, .zoomIn, .zoomOut,
+                     .screenshotWindow, .poof] {
+            XCTAssertEqual(theme.artwork(for: kind)?.kind, .arrow, kind.rawValue)
+        }
+        XCTAssertEqual(theme.artwork(for: .textVertical)?.kind, .text)
+        XCTAssertEqual(theme.artwork(for: .screenshotSelection)?.kind, .crosshair)
+        XCTAssertNil(theme.artwork(for: .link))
     }
 
     private func assertInvalid(_ directory: URL, message: String, file: StaticString = #filePath, line: UInt = #line) {
