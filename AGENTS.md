@@ -22,7 +22,13 @@
 
 ## 构建与验证
 
-待补充：第一个代码任务建好 SwiftPM 包和出图脚本后，把快测、全量命令写在这里。SwiftPM 命令都加 `--disable-sandbox`。
+在仓库根目录运行。SwiftPM 命令都加 `--disable-sandbox`。
+
+- 构建：`swift build --disable-sandbox --package-path mac --scratch-path .run/mac-spike/build`
+- 快测：`.run/mac-spike/build/debug/paw-cursor validate art/placeholder`
+- 全量单测：`swift test --disable-sandbox --package-path mac --scratch-path .run/mac-spike/build`
+
+命令行用法和真实桌面验收见 [Mac 打样说明](mac/README.md)。
 
 **真实桌面**：替换系统鼠标会改变设计师正在用的整台电脑。执行方只在任务书允许时运行「换上」，运行后必须立刻「还原」；单元测试不能调用真的注册接口。
 
