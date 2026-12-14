@@ -1,0 +1,15 @@
+{
+  "name": "栗色卡通手占位光标",
+  "cursors": {
+    "arrow": {
+      "hotSpot": { "x": 18, "y": 4 },
+      "frameCount": 1,
+      "frameDuration": 0
+    },
+    "link": {
+      "hotSpot": { "x": 27, "y": 4 },
+      "frameCount": 1,
+      "frameDuration": 0
+    }
+  }
+}
