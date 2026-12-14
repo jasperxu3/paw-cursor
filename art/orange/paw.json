@@ -1,0 +1,15 @@
+{
+  "name": "橘猫爪",
+  "cursors": {
+    "arrow": {
+      "hotSpot": { "x": 10, "y": 10 },
+      "frameCount": 1,
+      "frameDuration": 0
+    },
+    "link": {
+      "hotSpot": { "x": 8, "y": 8 },
+      "frameCount": 1,
+      "frameDuration": 0
+    }
+  }
+}
