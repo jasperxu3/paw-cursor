@@ -58,6 +58,38 @@ final class CursorThemeTests: XCTestCase {
         }
     }
 
+    func testLoadsAllTwelveStatesIncludingEightFrameWait() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let states = CursorKind.allCases
+        var cursorEntries: [String] = []
+        for kind in states {
+            let frames = kind == .wait ? 8 : 1
+            let duration = kind == .wait ? 0.14 : 0
+            cursorEntries.append(
+                "\"\(kind.rawValue)\": {\"hotSpot\": {\"x\": 16, \"y\": 16}, \"frameCount\": \(frames), \"frameDuration\": \(duration)}"
+            )
+            if frames == 1 {
+                try writeImage("\(kind.rawValue)@1x.png", in: directory)
+            } else {
+                for frame in 1...frames {
+                    try writeImage("\(kind.rawValue)-\(String(format: "%02d", frame))@1x.png", in: directory)
+                }
+            }
+        }
+        let manifest = "{\"name\": \"All\", \"cursors\": {\(cursorEntries.joined(separator: ","))}}"
+        try Data(manifest.utf8).write(to: directory.appendingPathComponent("paw.json"))
+
+        let theme = try CursorTheme(directory: directory)
+        XCTAssertEqual(theme.cursors.count, 12)
+        let wait = try XCTUnwrap(theme.cursors.first { $0.kind == .wait })
+        XCTAssertEqual(wait.frameCount, 8)
+        XCTAssertEqual(wait.frameDuration, 0.14)
+        XCTAssertEqual(wait.representations.map(\.height), [32 * 8])
+    }
+
     private func assertInvalid(_ directory: URL, message: String, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertThrowsError(try CursorTheme(directory: directory), file: file, line: line) { error in
             XCTAssertTrue(error.localizedDescription.contains(message), error.localizedDescription, file: file, line: line)

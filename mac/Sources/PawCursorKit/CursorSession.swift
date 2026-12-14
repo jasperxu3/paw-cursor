@@ -14,15 +14,15 @@ struct CursorSession: Codable {
 
     let entries: [String: Entry]
 
-    // Keep the recovery file with the write-enabled task rather than requiring
-    // access to a user-wide settings directory.
-    static let url = URL(fileURLWithPath: ".run/mac-spike/cursor-session.plist")
+    // The command line keeps its repository-local recovery file; the menu bar
+    // app supplies an Application Support URL instead.
+    static let defaultURL = URL(fileURLWithPath: ".run/mac-spike/cursor-session.plist")
 
-    static func load() throws -> CursorSession? {
+    static func load(from url: URL) throws -> CursorSession? {
         try CursorSessionStore.load(Self.self, from: url)
     }
 
-    func save() throws {
-        try CursorSessionStore.save(self, to: Self.url)
+    func save(to url: URL) throws {
+        try CursorSessionStore.save(self, to: url)
     }
 }

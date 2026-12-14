@@ -24,11 +24,17 @@
 
 在仓库根目录运行。SwiftPM 命令都加 `--disable-sandbox`。
 
-- 构建：`swift build --disable-sandbox --package-path mac --scratch-path .run/mac-spike/build`
-- 快测：`.run/mac-spike/build/debug/paw-cursor validate art/placeholder`
-- 全量单测：`swift test --disable-sandbox --package-path mac --scratch-path .run/mac-spike/build`
+- 构建：`swift build --disable-sandbox --package-path mac --scratch-path .run/mac-app/build`
+- 快测：`.run/mac-app/build/debug/paw-cursor validate art/orange`
+- 全量单测：`swift test --disable-sandbox --package-path mac --scratch-path .run/mac-app/build`
+- 打包菜单栏应用：`mac/script/build-app.sh`，产物在 `build/PawCursor.app` 和 `build/PawCursor-mac.zip`
+- 出图依赖（一次）：`python3 -m venv tools/.venv && tools/.venv/bin/python -m pip install -r tools/requirements.txt`
+- 一套图出 Mac `.cape` 和 Windows 文件：`tools/.venv/bin/python tools/build_assets.py art/orange --out build`
+- 校验已有出图结果：`tools/.venv/bin/python tools/build_assets.py --verify build/orange`
+- 出图脚本单测：`tools/.venv/bin/python -m unittest discover -s tools/tests -v`
 
 命令行用法和真实桌面验收见 [Mac 打样说明](mac/README.md)。
+出图格式、输出目录和校验项见 [出图脚本说明](tools/README.md)。
 
 **真实桌面**：替换系统鼠标会改变设计师正在用的整台电脑。执行方只在任务书允许时运行「换上」，运行后必须立刻「还原」；单元测试不能调用真的注册接口。
 
