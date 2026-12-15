@@ -27,6 +27,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::*;
+use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::DataExchange::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -81,6 +82,58 @@ impl Drop for BackBuffer {
     }
 }
 
+/// Ensure the back buffer matches the target size and render the current UI
+/// into it, returning its HDC for copying to the window.
+fn ensure_backbuffer(app: &mut App, ref_hdc: HDC, w: i32, h: i32) -> Option<HDC> {
+    let need_new = match &app.backbuffer {
+        Some(bb) => bb.w != w || bb.h != h,
+        None => true,
+    };
+    if need_new {
+        app.backbuffer = None;
+        let mem_dc = unsafe { CreateCompatibleDC(ref_hdc) };
+        if !mem_dc.is_null() {
+            let bmp = unsafe { CreateCompatibleBitmap(ref_hdc, w, h) };
+            if !bmp.is_null() {
+                let old = unsafe { SelectObject(mem_dc, bmp) };
+                app.backbuffer = Some(BackBuffer {
+                    hdc: mem_dc,
+                    bmp,
+                    old,
+                    w,
+                    h,
+                });
+            } else {
+                unsafe {
+                    DeleteDC(mem_dc);
+                }
+            }
+        }
+    }
+    let hdc = match &app.backbuffer {
+        Some(bb) => bb.hdc,
+        None => return None,
+    };
+    render::render_panel(app, hdc, w, h);
+    Some(hdc)
+}
+
+/// Opt the panel out of DWM open/close transitions so it appears instantly.
+fn disable_dwm_transitions(hwnd: HWND) {
+    if hwnd.is_null() {
+        return;
+    }
+    let disabled: i32 = 1;
+    unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_TRANSITIONS_FORCEDISABLED as u32,
+            &disabled as *const i32 as *const core::ffi::c_void,
+            size_of::<i32>() as u32,
+        );
+    }
+}
+
 pub struct App {
     pub hinstance: HINSTANCE,
     pub host_hwnd: HWND,
@@ -121,6 +174,7 @@ pub struct App {
     backbuffer: Option<BackBuffer>,
     pending_ops: PendingOps,
     update_inflight: bool,
+    update_seq: u64,
     exiting: bool,
 }
 
@@ -262,6 +316,7 @@ impl App {
             backbuffer: None,
             pending_ops: PendingOps::default(),
             update_inflight: false,
+            update_seq: 0,
             exiting: false,
         }
     }
@@ -871,20 +926,33 @@ fn show_panel(cell: &RefCell<App>) {
     {
         let mut app = cell.borrow_mut();
         app.scale = placement.scale;
+        app.blur_guard_until = Some(Instant::now() + Duration::from_millis(200));
+        app.last_auto_hide_at = None;
     };
     apply_placement(&placement);
     let panel_hwnd = placement.panel_hwnd;
-    unsafe {
-        ShowWindow(panel_hwnd, SW_SHOW);
-        SetForegroundWindow(panel_hwnd);
-    }
+    disable_dwm_transitions(panel_hwnd);
+    // Pre-render the complete first frame into the back buffer before showing
+    // the window so ShowWindow presents it instantly with no animation or
+    // first-frame flicker.
     {
         let mut app = cell.borrow_mut();
-        app.blur_guard_until = Some(Instant::now() + Duration::from_millis(200));
-        app.last_auto_hide_at = None;
+        let w = (WINDOW_WIDTH * app.scale).round() as i32;
+        let h = (WINDOW_HEIGHT * app.scale).round() as i32;
+        let screen_dc = unsafe { GetDC(panel_hwnd) };
+        if !screen_dc.is_null() {
+            let _ = ensure_backbuffer(&mut app, screen_dc, w, h);
+            unsafe {
+                ReleaseDC(panel_hwnd, screen_dc);
+            }
+        }
+    }
+    unsafe {
+        ShowWindow(panel_hwnd, SW_SHOW);
+        UpdateWindow(panel_hwnd);
+        SetForegroundWindow(panel_hwnd);
     }
     update_tray_icon(cell);
-    cell.borrow().invalidate();
 }
 
 fn hide_panel(cell: &RefCell<App>, auto: bool) {
@@ -1142,30 +1210,57 @@ enum UpdateAction {
     Check,
 }
 
+fn start_update_check(cell: &RefCell<App>, silent: bool) {
+    let (host_hwnd, events, channel, seq) = {
+        let mut app = cell.borrow_mut();
+        app.update_seq = app.update_seq.wrapping_add(1);
+        let seq = app.update_seq;
+        app.update_inflight = true;
+        if !silent {
+            app.ui.update = UpdateUi::Checking;
+            app.invalidate();
+        }
+        (app.host_hwnd, app.events.clone(), app.config.update_channel, seq)
+    };
+    if host_hwnd.is_null() {
+        cell.borrow_mut().update_inflight = false;
+        return;
+    }
+    worker::spawn_update_check(host_hwnd as isize, events, channel, seq, silent);
+}
+
 fn trigger_update_action(cell: &RefCell<App>) {
     let action = {
         let app = cell.borrow();
-        match app.ui.update.clone() {
-            UpdateUi::Available { url, .. } => UpdateAction::Open(url),
-            _ if app.update_inflight => return,
-            _ => UpdateAction::Check,
+        if let Some((_, url)) = app.ui.available_update() {
+            UpdateAction::Open(url.to_string())
+        } else if app.update_inflight {
+            return;
+        } else {
+            UpdateAction::Check
         }
     };
     match action {
         UpdateAction::Open(url) => open_url(cell, &url),
-        UpdateAction::Check => {
-            let (host_hwnd, events, channel) = {
-                let mut app = cell.borrow_mut();
-                app.update_inflight = true;
-                app.ui.update = UpdateUi::Checking;
-                app.invalidate();
-                (app.host_hwnd, app.events.clone(), app.config.update_channel)
-            };
-            if !host_hwnd.is_null() {
-                worker::spawn_update_check(host_hwnd as isize, events, channel);
-            }
-        }
+        UpdateAction::Check => start_update_check(cell, false),
     }
+}
+
+fn set_update_channel(cell: &RefCell<App>, channel: UpdateChannel) {
+    {
+        let mut app = cell.borrow_mut();
+        if app.config.update_channel == channel {
+            return;
+        }
+        app.config.update_channel = channel;
+        app.save_config();
+        app.ui.on_update_channel_changed();
+        if app.hover == Hit::FooterUpdate {
+            app.hover = Hit::None;
+        }
+        app.invalidate();
+    }
+    start_update_check(cell, true);
 }
 
 fn execute_click(cell: &RefCell<App>, hit: Hit) {
@@ -1259,20 +1354,8 @@ fn execute_click(cell: &RefCell<App>, hit: Hit) {
             app.invalidate();
         }
         Hit::OpenDir => open_themes_dir(cell),
-        Hit::ChannelStable => {
-            let mut app = cell.borrow_mut();
-            app.config.update_channel = UpdateChannel::Stable;
-            app.save_config();
-            app.ui.update = UpdateUi::Idle;
-            app.invalidate();
-        }
-        Hit::ChannelBeta => {
-            let mut app = cell.borrow_mut();
-            app.config.update_channel = UpdateChannel::Beta;
-            app.save_config();
-            app.ui.update = UpdateUi::Idle;
-            app.invalidate();
-        }
+        Hit::ChannelStable => set_update_channel(cell, UpdateChannel::Stable),
+        Hit::ChannelBeta => set_update_channel(cell, UpdateChannel::Beta),
         Hit::CheckUpdate => trigger_update_action(cell),
         Hit::EmailFeedback => open_email(cell),
         Hit::CopyEmail => copy_email(cell),
@@ -1418,8 +1501,11 @@ fn drain_events(cell: &RefCell<App>) {
                     app.invalidate();
                 }
             }
-            AppEvent::UpdateChecked { result } => {
+            AppEvent::UpdateChecked { seq, silent, result } => {
                 let mut app = cell.borrow_mut();
+                if seq != app.update_seq {
+                    continue;
+                }
                 app.update_inflight = false;
                 let lang = app.config.language;
                 match result {
@@ -1428,16 +1514,25 @@ fn drain_events(cell: &RefCell<App>) {
                             version: version.clone(),
                             url,
                         };
-                        app.set_toast(format!("{} {}", tr(lang, "toast.newVersion"), version));
+                        if !silent {
+                            app.set_toast(format!("{} {}", tr(lang, "toast.newVersion"), version));
+                        }
                     }
                     Ok(UpdateDecision::UpToDate) => {
                         app.ui.update = UpdateUi::UpToDate;
-                        app.set_toast(tr(lang, "toast.latest").to_string());
+                        if !silent {
+                            app.set_toast(tr(lang, "toast.latest").to_string());
+                        }
                     }
                     Err(_) => {
                         app.ui.update = UpdateUi::Failed;
-                        app.set_toast(tr(lang, "toast.updateFailed").to_string());
+                        if !silent {
+                            app.set_toast(tr(lang, "toast.updateFailed").to_string());
+                        }
                     }
+                }
+                if app.hover == Hit::FooterUpdate && !app.ui.update_icon_visible() {
+                    app.hover = Hit::None;
                 }
                 app.invalidate();
             }
@@ -1615,7 +1710,7 @@ unsafe extern "system" fn panel_wndproc(
         WM_PAINT => {
             let mut ps: PAINTSTRUCT = unsafe { zeroed() };
             let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
-            let painted = {
+            let (painted, w, h) = {
                 let Ok(mut app) = cell.try_borrow_mut() else {
                     unsafe {
                         EndPaint(hwnd, &ps);
@@ -1624,39 +1719,10 @@ unsafe extern "system" fn panel_wndproc(
                 };
                 let w = (WINDOW_WIDTH * app.scale).round() as i32;
                 let h = (WINDOW_HEIGHT * app.scale).round() as i32;
-                let need_new = match &app.backbuffer {
-                    Some(bb) => bb.w != w || bb.h != h,
-                    None => true,
-                };
-                if need_new {
-                    app.backbuffer = None;
-                    let mem_dc = unsafe { CreateCompatibleDC(hdc) };
-                    if !mem_dc.is_null() {
-                        let bmp = unsafe { CreateCompatibleBitmap(hdc, w, h) };
-                        if !bmp.is_null() {
-                            let old = unsafe { SelectObject(mem_dc, bmp) };
-                            app.backbuffer = Some(BackBuffer {
-                                hdc: mem_dc,
-                                bmp,
-                                old,
-                                w,
-                                h,
-                            });
-                        } else {
-                            unsafe {
-                                DeleteDC(mem_dc);
-                            }
-                        }
-                    }
-                }
-                if let Some(bb) = &app.backbuffer {
-                    render::render_panel(&app, bb.hdc, w, h);
-                    Some((bb.hdc, w, h))
-                } else {
-                    None
-                }
+                let painted = ensure_backbuffer(&mut app, hdc, w, h);
+                (painted, w, h)
             };
-            if let Some((bb_hdc, w, h)) = painted {
+            if let Some(bb_hdc) = painted {
                 unsafe {
                     BitBlt(hdc, 0, 0, w, h, bb_hdc, 0, 0, SRCCOPY);
                 }
@@ -1852,6 +1918,7 @@ pub fn run() {
             null_mut(),
         )
     };
+    disable_dwm_transitions(panel_hwnd);
     if host_hwnd.is_null() || panel_hwnd.is_null() {
         unsafe {
             if !panel_hwnd.is_null() {
@@ -1893,6 +1960,9 @@ pub fn run() {
     cell.borrow_mut().worker = Some(worker);
     update_tray_icon(cell);
     add_tray(cell);
+    // Silent background check once on startup: only a confirmed newer version
+    // will surface the footer update icon; no toast/banner on up-to-date/fail.
+    start_update_check(cell, true);
     unsafe {
         SetTimer(host_hwnd, TIMER_ID, 30, None);
     }

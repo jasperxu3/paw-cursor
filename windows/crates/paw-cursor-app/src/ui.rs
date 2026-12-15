@@ -129,6 +129,27 @@ impl Default for UiState {
 }
 
 impl UiState {
+    /// Available update payload, only present after a check confirms a newer
+    /// release. The footer update icon is shown strictly when this is `Some`.
+    pub fn available_update(&self) -> Option<(&str, &str)> {
+        match &self.update {
+            UpdateUi::Available { version, url } => Some((version.as_str(), url.as_str())),
+            _ => None,
+        }
+    }
+
+    /// The footer update icon participates in layout and hit-testing only when
+    /// an update is available; otherwise the footer shows only Settings.
+    pub fn update_icon_visible(&self) -> bool {
+        self.available_update().is_some()
+    }
+
+    /// Switching update channel clears any previously confirmed update so the
+    /// footer icon hides until the silent re-check confirms one again.
+    pub fn on_update_channel_changed(&mut self) {
+        self.update = UpdateUi::Idle;
+    }
+
     pub fn toggle_settings(&mut self) -> View {
         self.view = match self.view {
             View::Main => View::Settings,
@@ -511,7 +532,7 @@ pub fn settings_layout(scroll: f32) -> SettingsLayout {
 pub struct FooterLayout {
     pub rect: Rect,
     pub quit: Rect,
-    pub update: Rect,
+    pub update: Option<Rect>,
     pub settings: Rect,
 }
 
@@ -522,10 +543,14 @@ pub fn error_banner_layout() -> (Rect, Rect) {
     (banner, close)
 }
 
-pub fn footer_layout() -> FooterLayout {
+pub fn footer_layout(show_update: bool) -> FooterLayout {
     let y = HEADER_HEIGHT + BODY_HEIGHT;
     let settings = Rect::new(WINDOW_WIDTH - 10.0 - 70.0, y + 9.5, 70.0, 29.0);
-    let update = Rect::new(settings.x - 10.0 - 29.0, y + 9.5, 29.0, 29.0);
+    let update = if show_update {
+        Some(Rect::new(settings.x - 10.0 - 29.0, y + 9.5, 29.0, 29.0))
+    } else {
+        None
+    };
     FooterLayout {
         rect: Rect::new(0.0, y, WINDOW_WIDTH, FOOTER_HEIGHT),
         quit: Rect::new(8.0, y + 10.0, 66.0, 28.0),
@@ -581,12 +606,14 @@ pub fn hover_hit(view: View, x: f32, y: f32, theme_count: usize, ui: &UiState) -
     if header.rect.contains(x, y) {
         return Hit::None;
     }
-    let footer = footer_layout();
+    let footer = footer_layout(ui.update_icon_visible());
     if footer.quit.contains(x, y) {
         return Hit::FooterQuit;
     }
-    if footer.update.contains(x, y) {
-        return Hit::FooterUpdate;
+    if let Some(update) = footer.update {
+        if update.contains(x, y) {
+            return Hit::FooterUpdate;
+        }
     }
     if footer.settings.contains(x, y) {
         return Hit::FooterSettings;
@@ -677,18 +704,25 @@ mod tests {
         assert_eq!(window_height_for_view(View::Main), window_height_for_view(View::Settings));
         assert_eq!(WINDOW_HEIGHT, 570.0);
         let header = header_layout();
-        let footer = footer_layout();
+        let footer = footer_layout(true);
+        let update = footer.update.expect("update button visible when available");
         assert_eq!(header.rect.h, 56.0);
         assert_eq!(footer.rect.h, 48.0);
         assert_eq!(footer.rect.y, header.rect.h + BODY_HEIGHT);
         assert_eq!(footer.rect.bottom(), WINDOW_HEIGHT);
         // Footer buttons keep a 10 px gap and independent outlined hit boxes.
-        assert!((footer.settings.x - footer.update.right() - 10.0).abs() < 0.01);
-        assert!(footer.quit.right() < footer.update.x);
-        for rect in [header.restore, footer.quit, footer.update, footer.settings] {
+        assert!((footer.settings.x - update.right() - 10.0).abs() < 0.01);
+        assert!(footer.quit.right() < update.x);
+        for rect in [header.restore, footer.quit, update, footer.settings] {
             assert!(rect.x >= 0.0 && rect.right() <= WINDOW_WIDTH);
             assert!(rect.y >= 0.0 && rect.bottom() <= WINDOW_HEIGHT);
         }
+        // Without an available update the update button is omitted from layout
+        // entirely while Settings stays anchored at the bottom-right.
+        let hidden = footer_layout(false);
+        assert!(hidden.update.is_none());
+        assert_eq!(hidden.settings, footer.settings);
+        assert!(hidden.quit.right() < hidden.settings.x);
     }
 
     #[test]
@@ -794,8 +828,18 @@ mod tests {
         let header = header_layout();
         let restore_center = (header.restore.x + 10.0, header.restore.y + 10.0);
         assert_eq!(hover_hit(View::Main, restore_center.0, restore_center.1, 8, &ui), Hit::RestoreButton);
-        let footer = footer_layout();
-        assert_eq!(hover_hit(View::Main, footer.update.x + 5.0, footer.update.y + 5.0, 8, &ui), Hit::FooterUpdate);
+        let footer = footer_layout(false);
+        let mut with_update = UiState::default();
+        with_update.update = UpdateUi::Available {
+            version: "9.9.9".into(),
+            url: "https://example.invalid".into(),
+        };
+        let footer_with_update = footer_layout(with_update.update_icon_visible());
+        let update_rect = footer_with_update.update.expect("available update shows footer button");
+        assert_eq!(
+            hover_hit(View::Main, update_rect.x + 5.0, update_rect.y + 5.0, 8, &with_update),
+            Hit::FooterUpdate
+        );
         assert_eq!(hover_hit(View::Main, footer.settings.x + 5.0, footer.settings.y + 5.0, 8, &ui), Hit::FooterSettings);
         assert_eq!(hover_hit(View::Main, footer.quit.x + 5.0, footer.quit.y + 5.0, 8, &ui), Hit::FooterQuit);
         let main = main_layout(8, 0.0);
@@ -827,5 +871,75 @@ mod tests {
             assert!(rect.y >= HEADER_HEIGHT && rect.y < HEADER_HEIGHT + BODY_HEIGHT);
             assert_eq!(hover_hit(View::Settings, rect.x + 2.0, rect.y + 2.0, 8, &scrolled), hit);
         }
+    }
+
+    #[test]
+    fn footer_update_button_hidden_without_available_update_and_spaced_when_shown() {
+        let mut ui = UiState::default();
+        assert!(ui.available_update().is_none());
+        assert!(!ui.update_icon_visible());
+        let visible_rect = footer_layout(true).update.expect("update rect");
+        for state in [
+            UpdateUi::Idle,
+            UpdateUi::Checking,
+            UpdateUi::UpToDate,
+            UpdateUi::Failed,
+        ] {
+            ui.update = state;
+            assert!(ui.available_update().is_none());
+            assert!(!ui.update_icon_visible());
+            let footer = footer_layout(ui.update_icon_visible());
+            assert!(footer.update.is_none());
+            // Old update-button location no longer participates in hit testing.
+            assert_eq!(
+                hover_hit(View::Main, visible_rect.x + 5.0, visible_rect.y + 5.0, 8, &ui),
+                Hit::None
+            );
+            // Settings remains clickable at the bottom-right.
+            assert_eq!(
+                hover_hit(
+                    View::Main,
+                    footer.settings.x + footer.settings.w - 5.0,
+                    footer.settings.y + 5.0,
+                    8,
+                    &ui,
+                ),
+                Hit::FooterSettings
+            );
+        }
+        ui.update = UpdateUi::Available {
+            version: "9.9.9".into(),
+            url: "https://example.invalid".into(),
+        };
+        assert!(ui.available_update().is_some());
+        assert!(ui.update_icon_visible());
+        let footer = footer_layout(ui.update_icon_visible());
+        let update = footer.update.expect("update button visible when available");
+        assert!((footer.settings.x - update.right() - 10.0).abs() < 0.01);
+        assert_eq!(
+            hover_hit(View::Main, update.x + 5.0, update.y + 5.0, 8, &ui),
+            Hit::FooterUpdate
+        );
+    }
+
+    #[test]
+    fn switching_update_channel_resets_update_icon_visibility() {
+        let mut ui = UiState::default();
+        ui.update = UpdateUi::Available {
+            version: "9.9.9".into(),
+            url: "https://example.invalid".into(),
+        };
+        assert!(ui.update_icon_visible());
+        let old_update = footer_layout(ui.update_icon_visible()).update.expect("update rect");
+        ui.on_update_channel_changed();
+        assert_eq!(ui.update, UpdateUi::Idle);
+        assert!(ui.available_update().is_none());
+        assert!(!ui.update_icon_visible());
+        let footer = footer_layout(ui.update_icon_visible());
+        assert!(footer.update.is_none());
+        assert_eq!(
+            hover_hit(View::Main, old_update.x + 5.0, old_update.y + 5.0, 8, &ui),
+            Hit::None
+        );
     }
 }

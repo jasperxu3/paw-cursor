@@ -182,3 +182,50 @@ public enum UpdateChecker {
         )
     }
 }
+
+/// Pure state behind the footer's update icon. The icon is only visible while a
+/// newer version is known and no check is in flight; initial, checking,
+/// up-to-date, and failed states all hide it.
+public struct UpdateIndicatorState: Equatable, Sendable {
+    public private(set) var availableUpdateVersion: String?
+    public private(set) var isChecking: Bool
+
+    public init(availableUpdateVersion: String? = nil, isChecking: Bool = false) {
+        self.availableUpdateVersion = availableUpdateVersion
+        self.isChecking = isChecking
+    }
+
+    public var showsUpdateIcon: Bool {
+        guard !isChecking else { return false }
+        guard let version = availableUpdateVersion, !version.isEmpty else { return false }
+        return true
+    }
+
+    public mutating func beginCheck() {
+        isChecking = true
+    }
+
+    public mutating func apply(_ result: UpdateCheckResult) {
+        isChecking = false
+        switch result {
+        case .upToDate:
+            availableUpdateVersion = nil
+        case .updateAvailable(_, let tagName, _, _, _):
+            availableUpdateVersion = tagName
+        }
+    }
+
+    public mutating func fail() {
+        isChecking = false
+        availableUpdateVersion = nil
+    }
+
+    public mutating func resetForChannelChange() {
+        isChecking = false
+        availableUpdateVersion = nil
+    }
+
+    public mutating func cancelChecking() {
+        isChecking = false
+    }
+}

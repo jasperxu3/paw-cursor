@@ -349,7 +349,7 @@ fn draw_system_arrow(p: &Painter, cx: f32, cy: f32, size: f32, pal: &Palette) {
 }
 
 fn draw_footer(app: &App, p: &Painter, pal: &Palette, lang: Language, font: &str) {
-    let f = footer_layout();
+    let f = footer_layout(app.ui.update_icon_visible());
     p.fill_rect(f.rect.x, f.rect.y, f.rect.w, f.rect.h, pal.footer);
     p.line(f.rect.x, f.rect.y + 0.5, f.rect.right(), f.rect.y + 0.5, pal.border, 1.0);
 
@@ -357,33 +357,36 @@ fn draw_footer(app: &App, p: &Painter, pal: &Palette, lang: Language, font: &str
     let quit_color = if quit_hover { pal.text2 } else { pal.text3 };
     p.text(tr(lang, "foot.quit"), f.quit.x, f.quit.y, f.quit.w, f.quit.h, 10.5, quit_color, false, Align::Center, font);
 
-    // Update icon button.
-    let u = f.update;
-    let u_hover = app.hover == crate::ui::Hit::FooterUpdate;
-    let u_bg = if app.ui.update == UpdateUi::Checking {
-        pal.accent_soft
-    } else {
-        pal.foot_btn_bg
-    };
-    p.fill_round_rect(u.x, u.y, u.w, u.h, 9.0, u_bg);
-    p.stroke_round_rect(
-        u.x,
-        u.y,
-        u.w,
-        u.h,
-        9.0,
-        if u_hover { pal.border_hover } else { pal.foot_btn_border },
-        1.0,
-    );
-    let ic = pal.text;
-    let cx = u.x + u.w / 2.0;
-    let cy = u.y + u.h / 2.0;
-    p.line(cx, cy - 5.0, cx, cy + 2.0, ic, 1.6);
-    p.line(cx, cy + 2.0, cx - 3.0, cy - 1.0, ic, 1.6);
-    p.line(cx, cy + 2.0, cx + 3.0, cy - 1.0, ic, 1.6);
-    p.line(cx - 5.0, cy + 5.0, cx + 5.0, cy + 5.0, ic, 1.6);
-    if matches!(app.ui.update, UpdateUi::Available { .. }) {
+    // Update icon button: rendered only when a newer version is available.
+    if let Some(u) = f.update {
+        let u_hover = app.hover == crate::ui::Hit::FooterUpdate;
+        p.fill_round_rect(u.x, u.y, u.w, u.h, 9.0, pal.foot_btn_bg);
+        p.stroke_round_rect(
+            u.x,
+            u.y,
+            u.w,
+            u.h,
+            9.0,
+            if u_hover { pal.border_hover } else { pal.foot_btn_border },
+            1.0,
+        );
+        let ic = pal.text;
+        let cx = u.x + u.w / 2.0;
+        let cy = u.y + u.h / 2.0;
+        p.line(cx, cy - 5.0, cx, cy + 2.0, ic, 1.6);
+        p.line(cx, cy + 2.0, cx - 3.0, cy - 1.0, ic, 1.6);
+        p.line(cx, cy + 2.0, cx + 3.0, cy - 1.0, ic, 1.6);
+        p.line(cx - 5.0, cy + 5.0, cx + 5.0, cy + 5.0, ic, 1.6);
         p.fill_circle(u.right() - 5.0, u.y + 5.0, 2.6, pal.accent);
+        // Hover tooltip for the update button.
+        if u_hover {
+            let tip = tr(lang, "foot.update.tip");
+            let tw = Painter::text_width_estimate(tip, 10.0) + 18.0;
+            let tx = (u.right() - tw + 4.0).clamp(6.0, 330.0 - tw - 6.0);
+            let ty = u.y - 32.0;
+            p.fill_round_rect(tx, ty, tw, 24.0, 8.0, pal.toast_bg);
+            p.text(tip, tx, ty, tw, 24.0, 10.0, pal.toast_fg, true, Align::Center, font);
+        }
     }
 
     // Settings button.
@@ -416,15 +419,6 @@ fn draw_footer(app: &App, p: &Painter, pal: &Palette, lang: Language, font: &str
     }
     p.text(tr(lang, "foot.settings.label"), s.x + 26.0, s.y, s.w - 30.0, s.h, 10.5, fg, active, Align::Left, font);
 
-    // Hover tooltip for the update button.
-    if u_hover {
-        let tip = tr(lang, "foot.update.tip");
-        let tw = Painter::text_width_estimate(tip, 10.0) + 18.0;
-        let tx = (u.right() - tw + 4.0).clamp(6.0, 330.0 - tw - 6.0);
-        let ty = u.y - 32.0;
-        p.fill_round_rect(tx, ty, tw, 24.0, 8.0, pal.toast_bg);
-        p.text(tip, tx, ty, tw, 24.0, 10.0, pal.toast_fg, true, Align::Center, font);
-    }
 }
 
 fn draw_settings(app: &App, p: &Painter, pal: &Palette, lang: Language, font: &str, d_font: &str) {

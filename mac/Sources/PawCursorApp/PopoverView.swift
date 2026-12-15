@@ -1040,7 +1040,9 @@ private struct FooterView: View {
             Spacer(minLength: 0)
 
             HStack(spacing: 10) {
-                UpdateIconButton(model: model, palette: palette, strings: strings)
+                if model.showsUpdateIcon {
+                    UpdateIconButton(model: model, palette: palette, strings: strings)
+                }
                 SettingsFooterButton(model: model, palette: palette, strings: strings)
             }
         }

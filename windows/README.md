@@ -16,7 +16,7 @@ Windows 10/11 x64 的 Rust 原生实现（不依赖 Electron/WebView2/.NET，绿
 - **托盘图标（方案 3）**：GDI+ 运行时渲染 `16/24/32 px` DPI 适配 `HICON`；已启用猫爪＝实心剪影＋3 条透明镂空趾缝＋柔和绿点，系统鼠标＝空心轮廓＋3 条趾缝；自动读取 `SystemUsesLightTheme` 切换深炭/暖白主色。
 - **单实例与托盘宿主**：`Local\PawCursorSingleInstance` Named Mutex；二次启动调用 `AllowSetForegroundWindow(existing_pid)` 后发自定义消息唤起小视窗。宿主窗口为不可见顶层 `WS_POPUP | WS_EX_TOOLWINDOW`（非 `HWND_MESSAGE`），监听 `TaskbarCreated` 在 Explorer 重启后自动重建图标。
 - **托盘交互**：左键展开/收起；右键原生菜单「打开小视窗 / 还原系统鼠标 / 退出应用」严格配 `SetForegroundWindow` + `PostMessageW(WM_NULL)`。失焦 `WM_ACTIVATE(WA_INACTIVE)` 自动隐藏并带 ~200 ms 防反跳；按 `Esc` 收起。弹窗用 `Shell_NotifyIconGetRect` + `MonitorFromPoint` + `GetDpiForMonitor` + `rcWork` 钳位，关闭后释放预览缓存与双缓冲位图。
-- **柔白/暖炭暗色小视窗（GDI+ 抗锯齿双缓冲）**：逻辑宽 `330 px`、总高 `570 px`，主页↔设置页顶栏/中区/底栏严格锁定 0px 抖动；顶栏两行无 Logo + 右上还原按钮（活跃会话期间即使自定义目录被删也可点）；实时预览舞台按 `alpha > 8` 像素包围盒光学居中（保留 `link` 相对 `arrow` 真实缩小比例），支持 6 态微胶囊、系统鼠标态固定居中经典 Windows 白底黑边箭头且 6 态灰显；4×2 猫爪卡片网格；滑块跟随 Popper 气泡（`0.75× · 24 pt`）；左下低调退出应用 + 右下间距 `10px` 的更新图标按钮（hover 浮出提示，WinHTTP 检查 GitHub Releases，发现新版可直接打开下载页）与设置按钮（再点返回主页）。
+- **柔白/暖炭暗色小视窗（GDI+ 抗锯齿双缓冲）**：逻辑宽 `330 px`、总高 `570 px`，主页↔设置页顶栏/中区/底栏严格锁定 0px 抖动；顶栏两行无 Logo + 右上还原按钮（活跃会话期间即使自定义目录被删也可点）；实时预览舞台按 `alpha > 8` 像素包围盒光学居中（保留 `link` 相对 `arrow` 真实缩小比例），支持 6 态微胶囊、系统鼠标态固定居中经典 Windows 白底黑边箭头且 6 态灰显；4×2 猫爪卡片网格；滑块跟随 Popper 气泡（`0.75× · 24 pt`）；左下低调退出应用 + 右下设置按钮（再点返回主页）；更新图标按钮仅在后台静默检测确认有可用新版本时显示（与设置按钮保持 `10px` 间距，带暖杏红点，hover 浮出「软件更新 / Check Updates」，点击直接打开下载页），无更新、初始态、检查中、已是最新或失败时彻底隐藏且不可点击。
 - **设置页（固定同高、滚轮/拖动纵向滚动）**：开机自启（`HKCU\...\Run\PawCursor` 严格双引号包裹路径，打开面板时自动同步移动后的 exe 路径）、退出时保留（默认开；关闭则退出/注销前还原并清空选择）、外观浅/暗、中/English 实时切换、自定义目录（先 `create_dir_all` 再打开资源管理器）、稳定版/测试版通道、问题反馈 `jasperxu3@gmail.com`（邮件/复制邮箱）、最底部居中纯白底彩色 App Logo + `Paw Cursor` + `by Meowhile` + 版本号。
 - **后台串行执行与并发防护**：所有 `.cur`/`.ani` 写入、注册表（光标 17 槽位 + Run 键）与 `SystemParametersInfoW(SPI_SETCURSORS, 0, NULL, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE)` 都在单一后台线程按递增 `op_gen` 执行；写注册表前复核 `op_gen` 未过期。滑块 150 ms 防抖；切换/还原/退出立即取消待执行防抖；`WM_QUERYENDSESSION`/`WM_ENDSESSION` 在关闭保留时递增 `op_gen` 等事务结束再还原。禁用 `std::fs::canonicalize()` 的 `\\?\` 路径。
 - **自定义猫爪热加载**：每次展开小视窗重扫 `%LOCALAPPDATA%\PawCursor\Themes\`；损坏目录跳过，不影响内置 8 套与当前会话。
@@ -58,7 +58,7 @@ paw-cursor-cli.exe restore
 export PATH="$HOME/.cargo/bin:$PATH"
 export CARGO_TARGET_DIR="$PWD/.run/windows-tray-app/target"
 
-# 全 workspace 单测（核心 + CLI + App 纯 UI/布局/色板逻辑；共 87 项）
+# 全 workspace 单测（核心 + CLI + App 纯 UI/布局/色板逻辑；共 93 项）
 cargo test --manifest-path windows/Cargo.toml --workspace
 
 # Windows 目标静态检查（验证全部 Win32 / GDI+ / WinHTTP 代码与 windows-sys features）
@@ -68,7 +68,7 @@ cargo check --manifest-path windows/Cargo.toml --workspace --all-targets --targe
 cargo tree --manifest-path windows/Cargo.toml --workspace --target x86_64-pc-windows-msvc
 ```
 
-单测只使用内存 `MockRegistry` / 临时目录 / 纯函数，不读写真实注册表、不开机启动项、不联网；Windows 加载测试只调用 `LoadImageW`/`GetIconInfo`。`PawCursor.exe` 的真机网络检查只在用户点击更新时由后台线程发起 WinHTTP 请求。
+单测只使用内存 `MockRegistry` / 临时目录 / 纯函数，不读写真实注册表、不开机启动项、不联网；Windows 加载测试只调用 `LoadImageW`/`GetIconInfo`。`PawCursor.exe` 的 GitHub Releases 检查由后台线程发起 WinHTTP 请求：启动后静默检查一次、切换更新通道时静默重查一次，用户点击设置页「检查更新」时手动检查；静默模式下无更新或失败不弹提示，只有确认有可用新版本时才通知主线程显示更新图标。
 
 GitHub Actions 流水线 `.github/workflows/windows-build.yml` 在 `push` 到 `wip/**`/`dev`/`main`、`pull_request` 与 `workflow_dispatch` 时触发，`windows-latest` 上依次执行：
 
@@ -93,7 +93,7 @@ GitHub Actions 流水线 `.github/workflows/windows-build.yml` 在 `push` 到 `w
 
 ### 切片 2 · 托盘小视窗
 - [ ] 双击 `PawCursor.exe`：无 UAC 弹窗、无控制台黑框，任务栏右下角出现方案 3 猫爪托盘图标（浅/深任务栏主色自动适配）；重复启动不双开，自动唤起已有实例小视窗且置前。
-- [ ] 点击托盘图标左键展开小视窗，再点收起；点击视窗外或按 `Esc` 自动收起；连续点击托盘图标不会瞬间重弹（200 ms 防反跳）。
+- [ ] 点击托盘图标左键直接无动画瞬间展开小视窗（无淡入/缩放过渡，首帧双缓冲预渲染，`DWMWA_TRANSITIONS_FORCEDISABLED` 禁用 DWM 过渡），再点收起；点击视窗外或按 `Esc` 自动收起；连续点击托盘图标不会瞬间重弹（200 ms 防反跳）。
 - [ ] 右键托盘图标弹出原生菜单「打开小视窗 / 还原系统鼠标 / 退出应用」并正常执行；任务管理器结束 `explorer.exe` 并重启后托盘图标自动重建。
 - [ ] 小视窗在高 DPI（100%/150%/200%）下清晰不糊；主页↔设置页切换时顶栏/中区/底栏与窗口总高度 0px 抖动；设置页滚轮与鼠标拖动平滑滚动。
 - [ ] 预览舞台 6 态（默认/链接/文字/抓取/等待/禁用）切换流畅、光学居中（链接比默认略小且居中）；拖动滑块实时缩放预览并显示 Popper（如 `0.75× · 24 pt`），150 ms 防抖后系统光标生效且不卡顿。
@@ -105,6 +105,6 @@ GitHub Actions 流水线 `.github/workflows/windows-build.yml` 在 `push` 到 `w
 - [ ] 退出保留关闭（方案 A）：退出前先还原系统鼠标并清空选择；重开或开机自启后保持系统鼠标、卡片全不选中；注销/关机（`WM_ENDSESSION`）同样先还原。
 - [ ] 自定义目录按钮在 `%LOCALAPPDATA%\PawCursor\Themes\` 不存在时自动创建并打开资源管理器；向其中放入 `paw.json + PNG` 后重新展开小视窗即热加载出现新卡片，删除该自定义目录后右上还原按钮仍可点、不卡死。
 - [ ] 删除自定义目录后从备份恢复/还原仍成功；`backup.json` 原快照未被猫爪覆写。
-- [ ] 更新图标按钮 hover 浮出「软件更新 / Check Updates」提示；联网点击检查 GitHub Releases（稳定/测试通道行为符合预期，有新版可打开下载页），断网时温和提示且不阻塞界面；设置页「检查更新」同样可用。
+- [ ] 底栏右下角在有可用更新前只显示「设置」按钮，更新图标按钮彻底隐藏且不可点击；启动后后台静默检查一次 GitHub Releases，无更新/失败不弹提示，只有确有新版本才出现更新图标（与设置按钮保持 `10px` 间距），hover 浮出「软件更新 / Check Updates」提示，点击可直接打开下载页；切换「稳定版 / 测试版」通道会清除旧更新标记并静默重查；设置页「检查更新」手动检查同样可用，断网时温和提示且不阻塞界面。
 - [ ] 问题反馈「邮件反馈」唤起 `mailto:jasperxu3@gmail.com?subject=Paw%20Cursor%20Feedback`，「复制邮箱」复制成功并出现「已复制邮箱」轻提示；设置页底部居中显示纯白底彩色 App Logo + `Paw Cursor` + `by Meowhile` + 版本号。
 - [ ] `PawCursor-windows-x64.zip ≤ 3 MB`；`%LOCALAPPDATA%\PawCursor\` 的 `config.json` 向后兼容旧配置；仓库 `cargo test --workspace` 与 CI 全绿。

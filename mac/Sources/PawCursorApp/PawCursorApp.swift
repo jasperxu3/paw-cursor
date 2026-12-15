@@ -41,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var startupController: StartupController?
     private var sliderDebouncer: CursorDebouncer!
     private var eventMerger: CursorEventMerger!
+    private var updateCheckGeneration = 0
 
     override init() {
         let prefs = CursorPreferences()
@@ -125,6 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         restoreStoredSelection()
         model.startupEnabled = startupController?.isEnabled ?? false
         model.userPawsPath = displayUserPawsPath
+        checkForUpdates(silent: true)
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -164,7 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         popover.delegate = self
         popover.behavior = .transient
-        popover.animates = true
+        popover.animates = false
         popover.contentSize = NSSize(width: PopoverMetrics.width, height: PopoverMetrics.totalHeight)
         statusItem = item
         updateStatusIcon()
@@ -441,12 +443,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func presentPopover() {
         guard let button = statusItem?.button else { return }
-        reloadEntries()
-        hasActiveSession = WindowServer.hasActiveSession(at: sessionURL)
         model.view = .main
         model.dismissBanner()
-        loadActivePreviews()
-        refreshModel()
         NSApp.activate(ignoringOtherApps: true)
         let controller = NSHostingController(rootView: PopoverView(model: model))
         controller.view.appearance = NSAppearance(named: model.appearanceMode == .dark ? .darkAqua : .aqua)
@@ -454,6 +452,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.contentSize = NSSize(width: PopoverMetrics.width, height: PopoverMetrics.totalHeight)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         installGlobalClickMonitor()
+        // First frame uses the cached model so the panel appears immediately;
+        // disk/thumbnail refreshes run after the popover is on screen.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.popover.isShown else { return }
+            self.reloadEntries()
+            self.hasActiveSession = WindowServer.hasActiveSession(at: self.sessionURL)
+            self.loadActivePreviews()
+            self.refreshModel()
+        }
     }
 
     private func closePopover() {
@@ -627,6 +634,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func setUpdateChannel(_ channel: UpdateChannel) {
         preferences.updateChannel = channel
         model.updateChannel = channel
+        updateCheckGeneration += 1
+        model.resetUpdateForChannelChange()
+        checkForUpdates(silent: true)
     }
 
     private func updatePopoverAppearance() {
@@ -657,9 +667,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         model.showToast(model.strings[.toastEmailCopied])
     }
 
-    private func checkForUpdates() {
+    private func checkForUpdates(silent: Bool = false) {
         guard !model.isCheckingUpdates else { return }
-        model.isCheckingUpdates = true
+        updateCheckGeneration += 1
+        let generation = updateCheckGeneration
+        model.beginUpdateCheck()
         let channel = model.updateChannel
         Task { @MainActor [weak self] in
             do {
@@ -676,28 +688,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                     channel: channel,
                     releasesJSON: data
                 )
-                self?.finishUpdateCheck(result)
+                guard let self, self.updateCheckGeneration == generation else { return }
+                self.finishUpdateCheck(result, silent: silent)
             } catch {
-                self?.finishUpdateCheckFailure()
+                guard let self, self.updateCheckGeneration == generation else { return }
+                self.finishUpdateCheckFailure(silent: silent)
             }
         }
     }
 
-    private func finishUpdateCheck(_ result: UpdateCheckResult) {
-        model.isCheckingUpdates = false
+    private func finishUpdateCheck(_ result: UpdateCheckResult, silent: Bool) {
+        model.applyUpdateCheckResult(result)
+        guard !silent else { return }
         let strings = model.strings
         switch result {
         case .upToDate:
             model.showBanner(strings.text(.updateUpToDate, arguments: ["version": Brand.versionDisplay]))
         case .updateAvailable(let version, _, let downloadURL, _, _):
-            model.updateAvailableVersion = version.tagName
             model.showBanner(strings.text(.updateFound, arguments: ["version": version.tagName]))
             NSWorkspace.shared.open(downloadURL)
         }
     }
 
-    private func finishUpdateCheckFailure() {
-        model.isCheckingUpdates = false
+    private func finishUpdateCheckFailure(silent: Bool) {
+        model.failUpdateCheck()
+        guard !silent else { return }
         model.showBanner(model.strings[.updateFailed], isError: true)
     }
 

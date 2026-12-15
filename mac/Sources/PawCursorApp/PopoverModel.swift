@@ -33,8 +33,7 @@ final class PopoverModel: ObservableObject {
     @Published var bannerMessage: String?
     @Published var bannerIsError = false
     @Published var toastMessage: String?
-    @Published var isCheckingUpdates = false
-    @Published var updateAvailableVersion: String?
+    @Published var updateIndicator = UpdateIndicatorState()
     @Published var userPawsPath = ""
 
     var onSelectTheme: ((String) -> Void)?
@@ -56,6 +55,9 @@ final class PopoverModel: ObservableObject {
 
     var strings: AppStrings { AppStrings(language: language) }
     var isSystemState: Bool { activeEntryID == nil }
+    var isCheckingUpdates: Bool { updateIndicator.isChecking }
+    var updateAvailableVersion: String? { updateIndicator.availableUpdateVersion }
+    var showsUpdateIcon: Bool { updateIndicator.showsUpdateIcon }
 
     func activeName(_ strings: AppStrings) -> String {
         guard let id = activeEntryID else { return strings[.stageSystem] }
@@ -137,6 +139,22 @@ final class PopoverModel: ObservableObject {
         onCheckUpdates?()
     }
 
+    func beginUpdateCheck() {
+        updateIndicator.beginCheck()
+    }
+
+    func applyUpdateCheckResult(_ result: UpdateCheckResult) {
+        updateIndicator.apply(result)
+    }
+
+    func failUpdateCheck() {
+        updateIndicator.fail()
+    }
+
+    func resetUpdateForChannelChange() {
+        updateIndicator.resetForChannelChange()
+    }
+
     func requestQuit() {
         onQuit?()
     }
@@ -180,6 +198,6 @@ final class PopoverModel: ObservableObject {
         toastMessage = nil
         previewImages = [:]
         previewState = .arrow
-        isCheckingUpdates = false
+        updateIndicator.cancelChecking()
     }
 }

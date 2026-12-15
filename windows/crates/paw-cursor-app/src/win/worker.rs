@@ -37,6 +37,8 @@ pub enum AppEvent {
         error: Option<String>,
     },
     UpdateChecked {
+        seq: u64,
+        silent: bool,
         result: Result<UpdateDecision, String>,
     },
 }
@@ -191,10 +193,12 @@ pub fn spawn_update_check(
     hwnd: isize,
     events: Arc<Mutex<Vec<AppEvent>>>,
     channel: UpdateChannel,
+    seq: u64,
+    silent: bool,
 ) {
     thread::spawn(move || {
         let result = super::http::fetch_releases()
             .map(|releases| decide_update(CURRENT_VERSION, &releases, channel));
-        push_event(&events, hwnd, AppEvent::UpdateChecked { result });
+        push_event(&events, hwnd, AppEvent::UpdateChecked { seq, silent, result });
     });
 }
