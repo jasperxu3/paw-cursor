@@ -21,6 +21,23 @@ public enum CursorThemeCatalog {
             self.directory = directory
             self.isBuiltIn = isBuiltIn
         }
+
+        /// Fallback order for locating the single arrow preview image without
+        /// decoding the full theme or its @5x/@10x artwork.
+        public static let previewFileNames = [
+            "arrow@2x.png", "arrow-01@2x.png",
+            "arrow@1x.png", "arrow-01@1x.png",
+            "arrow@5x.png", "arrow-01@5x.png",
+            "arrow@10x.png", "arrow-01@10x.png"
+        ]
+
+        public func previewImageURL(fileManager: FileManager = .default) -> URL? {
+            for name in Self.previewFileNames {
+                let url = directory.appendingPathComponent(name, isDirectory: false)
+                if fileManager.fileExists(atPath: url.path) { return url }
+            }
+            return nil
+        }
     }
 
     private struct ManifestHeader: Decodable {

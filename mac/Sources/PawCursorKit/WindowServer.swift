@@ -18,6 +18,8 @@ public final class WindowServer {
         UnsafeMutablePointer<Int>, UnsafeMutablePointer<CGFloat>, UnsafeMutablePointer<Unmanaged<CFArray>?>
     ) -> Int32
     private typealias DockOverride = @convention(c) (Int32, Bool) -> Void
+    private typealias GetCursorScale = @convention(c) (Int32, UnsafeMutablePointer<Float>) -> Int32
+    private typealias SetCursorScale = @convention(c) (Int32, Float) -> Int32
 
     private enum Lookup {
         case image(CursorImage)
@@ -29,6 +31,8 @@ public final class WindowServer {
     private let register: Register
     private let copyImages: CopyImages
     private let dockOverride: DockOverride
+    private let getCursorScale: GetCursorScale?
+    private let setCursorScale: SetCursorScale?
     private let cursorIDs: [String: Int32]
     private let arrowIDs: [String: Int32]
     private let ibeamIDs: [String: Int32]
@@ -62,6 +66,12 @@ public final class WindowServer {
         register = try load("CGSRegisterCursorWithImages", as: Register.self)
         copyImages = try load("CGSCopyRegisteredCursorImages", as: CopyImages.self)
         dockOverride = try load("CGSSetDockCursorOverride", as: DockOverride.self)
+        getCursorScale = dlsym(library, "CGSGetCursorScale").map {
+            unsafeBitCast($0, to: GetCursorScale.self)
+        }
+        setCursorScale = dlsym(library, "CGSSetCursorScale").map {
+            unsafeBitCast($0, to: SetCursorScale.self)
+        }
         var discovered: [String: Int32] = [:]
         for cursor in 0..<128 {
             guard let name = nameForCursor(Int32(cursor)) else { continue }
@@ -177,8 +187,16 @@ public final class WindowServer {
         }
     }
 
-    private func themeImages(_ theme: CursorTheme, includeFallbacks: Bool = true) -> [String: CursorImage] {
+    private struct ThemeSlots {
+        let images: [String: CursorImage]
+        let artworkKindBySlot: [String: CursorKind]
+    }
+
+    private func themeSlots(
+        _ theme: CursorTheme, scale: Double, includeFallbacks: Bool = true
+    ) -> ThemeSlots {
         var images: [String: CursorImage] = [:]
+        var artworkKindBySlot: [String: CursorKind] = [:]
         var appearances: [CursorKind: CursorImage] = [:]
         for kind in CursorKind.allCases {
             let artwork: CursorArtwork?
@@ -193,14 +211,23 @@ public final class WindowServer {
                 appearance = cached
             } else {
                 appearance = CursorImage(
-                    size: CursorTheme.pointSize, hotSpot: artwork.hotSpot, frames: artwork.frameCount,
+                    size: CursorScale.scaledSize(for: scale),
+                    hotSpot: CursorScale.scaledHotSpot(artwork.hotSpot, scale: scale),
+                    frames: artwork.frameCount,
                     duration: artwork.frameDuration, images: artwork.representations
                 )
                 appearances[artwork.kind] = appearance
             }
-            for name in names(for: kind) { images[name] = appearance }
+            for name in names(for: kind) {
+                images[name] = appearance
+                artworkKindBySlot[name] = artwork.kind
+            }
         }
-        return images
+        return ThemeSlots(images: images, artworkKindBySlot: artworkKindBySlot)
+    }
+
+    private func themeImages(_ theme: CursorTheme, includeFallbacks: Bool = true) -> [String: CursorImage] {
+        themeSlots(theme, scale: CursorScale.defaultScale, includeFallbacks: includeFallbacks).images
     }
 
     private var placeholderImages: [String: CursorImage] {
@@ -224,36 +251,22 @@ public final class WindowServer {
     private func backupEntry(
         for name: String, previous: CursorSession?, placeholder: [String: CursorImage]
     ) throws -> CursorSession.Entry {
+        let observation: CursorBackupPolicy.Observation
         switch try lookup(name) {
         case .image(let current):
-            let currentSignature = try current.signature()
-            if let old = previous?.entries[name], old.theme?.matches(currentSignature) == true {
-                return CursorSession.Entry(
-                    before: old.before, wasSystemDefault: old.wasSystemDefault, theme: old.theme
-                )
-            } else if try placeholder[name]?.signature().matches(currentSignature) == true {
-                // The original spike could leave the known placeholder set
-                // without a saved original. Capture the system cursor now.
-                let original = try stock(named: name)
-                guard try !original.signature().matches(currentSignature) else {
-                    throw WindowServerError("无法区分 \(name) 的系统图和遗留占位图，未建立备份")
-                }
-                return try CursorSession.Entry(
-                    before: CursorImage.Backup(original), wasSystemDefault: true, theme: nil
-                )
-            } else {
-                let matchesSystem = (try? matchesStock(currentSignature, named: name)) == true
-                return try CursorSession.Entry(
-                    before: CursorImage.Backup(current), wasSystemDefault: matchesSystem, theme: nil
-                )
-            }
-        case .unavailable(let code) where code == missingCode:
-            return try CursorSession.Entry(
-                before: CursorImage.Backup(stock(named: name)), wasSystemDefault: true, theme: nil
-            )
+            observation = .image(current)
         case .unavailable(let code):
-            throw WindowServerError("无法在换上前备份 \(name)（\(code)）")
+            observation = .unavailable(code: code)
         }
+        return try CursorBackupPolicy.decide(
+            name: name,
+            previous: previous?.entries[name],
+            observation: observation,
+            missingCode: missingCode,
+            placeholder: placeholder[name],
+            matchesStock: { signature in (try? self.matchesStock(signature, named: name)) == true },
+            stock: { try self.stock(named: name) }
+        )
     }
 
     private func prepareBackup(
@@ -269,9 +282,9 @@ public final class WindowServer {
         }
         for name in orderedNames where targetNames.contains(name) {
             do {
-                entries[name] = try backupEntry(
-                    for: name, previous: previous, placeholder: placeholder
-                )
+                entries[name] = try autoreleasepool {
+                    try backupEntry(for: name, previous: previous, placeholder: placeholder)
+                }
             } catch {
                 // If one slot has no readable original on this OS version,
                 // skip that single slot instead of failing the whole apply.
@@ -288,8 +301,13 @@ public final class WindowServer {
 
     private func install(_ image: CursorImage, named name: String) throws {
         var seed: Int32 = 0
+        // Keep setGlobally on but instantly off: with instant updates, the
+        // 54-slot batch registration would hijack the active cursor of this
+        // connection (e.g. inside an active NSPopover) to each non-arrow slot
+        // and flicker until AppKit resets it. refreshCursorAppearance() handles
+        // the immediate redraw instead.
         let code = name.withCString {
-            register(connection, $0, true, true, image.size, image.hotSpot, image.frames,
+            register(connection, $0, true, false, image.size, image.hotSpot, image.frames,
                      image.duration, image.images as CFArray, &seed)
         }
         guard code == 0 else { throw WindowServerError("注册失败（\(code)）") }
@@ -314,13 +332,28 @@ public final class WindowServer {
         }
     }
 
-    public func apply(_ theme: CursorTheme) throws {
+    /// Refreshes the currently displayed cursor immediately. In addition to
+    /// clearing the Dock override, nudge and restore the assistive cursor
+    /// scale by 0.001 so WindowServer redraws the active cursor right away
+    /// without touching the NSCursor stack or forcing an arrow cursor.
+    private func refreshCursorAppearance() {
+        dockOverride(connection, false)
+        guard let getCursorScale, let setCursorScale else { return }
+        var current: Float = 0
+        guard getCursorScale(connection, &current) == 0,
+              current.isFinite, current >= 0.5, current <= 8.0 else { return }
+        _ = setCursorScale(connection, current >= 4.0 ? current - 0.001 : current + 0.001)
+        defer { _ = setCursorScale(connection, current) }
+    }
+
+    public func apply(_ theme: CursorTheme, scale: Double = 1.0) throws {
         let requested = Set(theme.cursors.map(\.kind))
         guard requested.contains(.arrow), requested.contains(.link) else {
             throw WindowServerError("主题必须同时包含 arrow 和 link")
         }
 
-        let images = themeImages(theme)
+        let slots = themeSlots(theme, scale: scale)
+        let images = slots.images
         let targetNames = orderedNames(for: images)
         let (backup, activeNames) = try prepareBackup(
             targetNames: Set(targetNames), orderedNames: targetNames
@@ -328,13 +361,20 @@ public final class WindowServer {
         guard !activeNames.isEmpty else {
             throw WindowServerError("没有可换上的系统光标槽位")
         }
-        let registrations = try activeNames.reduce(
-            into: [String: (image: CursorImage, signature: CursorImage.Signature)]()
-        ) { result, name in
-            guard let image = images[name] else {
+        var signatureCache: [CursorKind: CursorImage.Signature] = [:]
+        var registrations: [String: (image: CursorImage, signature: CursorImage.Signature)] = [:]
+        for name in activeNames {
+            guard let image = images[name], let artworkKind = slots.artworkKindBySlot[name] else {
                 throw WindowServerError("主题缺少 \(name)")
             }
-            result[name] = try (image: image, signature: image.signature())
+            let signature: CursorImage.Signature
+            if let cached = signatureCache[artworkKind] {
+                signature = cached
+            } else {
+                signature = try image.signature()
+                signatureCache[artworkKind] = signature
+            }
+            registrations[name] = (image: image, signature: signature)
         }
 
         // Arrow can read back through ArrowS. Finish writing every alias
@@ -354,14 +394,16 @@ public final class WindowServer {
                     }
                 },
                 refresh: {
-                    dockOverride(connection, false)
+                    refreshCursorAppearance()
                 },
                 verify: { name in
                     guard let entry = registrations[name] else {
                         throw WindowServerError("光标素材缺少 \(name)")
                     }
                     do {
-                        try verify(entry.signature, against: lookup(name))
+                        try autoreleasepool {
+                            try verify(entry.signature, against: lookup(name))
+                        }
                     } catch {
                         throw WindowServerError("\(name)：\(error.localizedDescription)")
                     }
@@ -447,7 +489,7 @@ public final class WindowServer {
             }
         }, readBack: { name in
             if needsRefresh {
-                dockOverride(connection, false)
+                refreshCursorAppearance()
                 needsRefresh = false
             }
             let observed = try lookup(name)
@@ -481,7 +523,47 @@ public final class WindowServer {
         guard results.allSatisfy({ $0.verified && $0.writeError == nil }) else {
             throw WindowServerError("还原有错误：\n\(report)")
         }
+        try CursorSession.clearActiveSession(at: sessionURL)
         print(report)
+    }
+
+    nonisolated public static func hasActiveSession(at url: URL) -> Bool {
+        CursorSession.hasActiveSession(at: url)
+    }
+
+    public var hasActiveSession: Bool {
+        CursorSession.hasActiveSession(at: sessionURL)
+    }
+
+    /// Read-only check used on startup after "keep cursor on quit": verifies
+    /// every target slot already matches the remembered theme and scale so the
+    /// app can adopt state and activate the keeper without rewriting disk.
+    public func isApplied(_ theme: CursorTheme, scale: Double = 1.0) -> Bool {
+        let slots = themeSlots(theme, scale: scale)
+        let targetNames = orderedNames(for: slots.images)
+        guard !targetNames.isEmpty else { return false }
+        var signatures: [CursorKind: CursorImage.Signature] = [:]
+        for name in targetNames {
+            guard let image = slots.images[name], let artworkKind = slots.artworkKindBySlot[name] else {
+                return false
+            }
+            let expected: CursorImage.Signature
+            if let cached = signatures[artworkKind] {
+                expected = cached
+            } else {
+                guard let signature = try? image.signature() else { return false }
+                signatures[artworkKind] = signature
+                expected = signature
+            }
+            let matched: Bool = autoreleasepool {
+                guard let observed = try? lookup(name),
+                      case .image(let current) = observed,
+                      let actual = try? current.signature() else { return false }
+                return expected.matches(actual)
+            }
+            if !matched { return false }
+        }
+        return true
     }
 
     private func kindLabel(for name: String) -> String {
@@ -544,8 +626,8 @@ public final class WindowServer {
         }
     }
 
-    public func smokeTest(_ theme: CursorTheme) throws {
-        try apply(theme)
+    public func smokeTest(_ theme: CursorTheme, scale: Double = 1.0) throws {
+        try apply(theme, scale: scale)
         try restore()
     }
 }

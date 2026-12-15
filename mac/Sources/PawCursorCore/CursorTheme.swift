@@ -206,7 +206,9 @@ public struct CursorTheme {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               CGImageSourceGetType(source) as String? == UTType.png.identifier,
               CGImageSourceGetCount(source) == 1,
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+              let image = CGImageSourceCreateImageAtIndex(
+                source, 0, [kCGImageSourceShouldCache: false] as CFDictionary
+              ) else {
             throw ThemeError("无法读取单帧 PNG：\(url.lastPathComponent)")
         }
         guard image.width == pixels, image.height == pixels else {

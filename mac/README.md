@@ -24,19 +24,29 @@ mac/script/build-app.sh
 open build/PawCursor.app
 ```
 
-`build/PawCursor.app` 常驻菜单栏。点开图标可以：
+`build/PawCursor.app` 常驻菜单栏。点击状态栏猫爪图标会弹出紧凑小视窗（再次点击图标或点击弹窗外部收起）：
 
-- 选猫爪（内置橘猫爪、黑猫爪、三花爪、奶牛猫爪、蓝白手套爪、白猫粉爪、银虎斑爪、暹罗爪，
-  按推荐顺序展示，当前选中的打勾）；选中的猫爪会记住，下次打开应用自动换上。
-- 「还原系统鼠标」立即恢复系统鼠标，并清除已选猫爪。
-- 「开机时启动」开关（`SMAppService.mainApp` 注册当前应用）。
-- 「退出」立即还原系统鼠标。
+- 顶部显示「猫爪鼠标」与当前状态（例如「橘猫爪 · 75%」或「系统默认」），右侧「还原默认」立即恢复
+  系统鼠标并清除已选猫爪（只要当前有生效猫爪或磁盘上仍有未还原会话即可点击）。
+- 猫爪卡片网格（4 列）展示内置 8 套猫爪（橘猫爪、黑猫爪、三花爪、奶牛猫爪、蓝白手套爪、白猫粉爪、
+  银虎斑爪、暹罗爪，按推荐顺序）以及自定义猫爪的真实缩略图，当前选中的高亮并带勾选角标；
+  点击立即换上，并当场刷新屏幕上的鼠标外观。
+- 「鼠标大小」滑动条范围 `0.5× ～ 1.0×`（对应整数逻辑尺寸 `16...32 pt`，默认 `1.0×`），
+  可一键复位；未选中猫爪时也可以先调好并记住倍率。系统「辅助功能 → 指针大小」会与此倍率叠加。
+- 「开机启动」开关（`SMAppService.mainApp` 注册当前应用）。
+- 「退出时保留猫爪」开关默认开启：开启时点「退出」保留系统猫爪与磁盘备份直接退出（不驻留后台），
+  下次打开应用会自动接管状态；关闭时点「退出」先还原系统鼠标再退出。
+- 换肤、缩放、还原或开机的错误优先显示在弹窗顶部轻提示条，不抢模态焦点。
 
 猫爪列表来自应用内置主题和 `~/Library/Application Support/PawCursor/paws/`：
 把一套 `paw.json` + PNG 的文件夹放进该目录（也可以直接把 `paw.json` 放在该目录），
-重新打开菜单就会多一个选项。应用自动换上后还会在显示器变化、睡眠唤醒、
-切换用户回来时重新注册；换上前备份的原始光标保存在
+重新打开小视窗就会多一个选项。应用自动换上后还会在显示器变化、睡眠唤醒、
+切换用户回来时合并 150 ms 内的通知并重新注册；换上前备份的原始光标保存在
 `~/Library/Application Support/PawCursor/cursor-session.plist`。
+
+替换作用于调用 macOS 系统光标的应用（浏览器、Finder、备忘录等）；个别使用应用私有自绘
+`NSCursor` 图片的区域（例如 macOS 自带「终端」`Terminal.app` 文本区自带 `IBeamCursor_*.tiff`）
+绕过系统光标表，仍会显示应用自带光标，属 macOS 系统边界。
 
 开发或测试时可用环境变量 `PAW_CURSOR_SUPPORT_DIR` 把上述目录指到临时目录，
 避免碰设计师的真实配置。
@@ -74,8 +84,13 @@ open build/PawCursor.app
 
 ```sh
 .run/mac-app/build/debug/paw-cursor apply art/orange
+.run/mac-app/build/debug/paw-cursor apply art/orange --scale 0.75
+.run/mac-app/build/debug/paw-cursor smoke-test art/orange --scale 0.5
 .run/mac-app/build/debug/paw-cursor restore
 ```
+
+`apply` 和 `smoke-test` 支持可选 `--scale <0.5~1.0>`（可放在主题目录前或后），不传默认 `1.0`；
+非数字、`NaN`/`inf` 或越界会报错并非零退出，不会静默钳位。
 
 占位 PNG 来自友宠项目的 `hand-hover.png` 与 `hand-poke.png`。注册使用的 WindowServer
 接口和箭头别名处理参考 [kgoh 的 capeapply](https://github.com/tonsky/macos-cursors-comic-book/blob/main/launchagent/capeapply.m)（MIT）。读回接口的 ABI 参考 [CGSInternal](https://github.com/NUIKit/CGSInternal/blob/master/CGSCursor.h)。光标标识符和浏览器别名参考 [nixcursor](https://code.cuddles.rs/lain/nixcursor/src/ids.rs) 的标识符表。
