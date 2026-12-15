@@ -1,12 +1,122 @@
 use crate::error::Result;
 use crate::fsutil::atomic_write;
 use crate::scale::CursorScale;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 pub const CONFIG_FILE_NAME: &str = "config.json";
 pub const DEFAULT_KEEP_CURSOR_ON_QUIT: bool = true;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AppearanceMode {
+    #[default]
+    Light,
+    Dark,
+}
+
+impl AppearanceMode {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "light" => Some(Self::Light),
+            "dark" => Some(Self::Dark),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for AppearanceMode {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        Ok(Self::parse(&raw).unwrap_or_default())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    #[default]
+    Zh,
+    En,
+}
+
+impl Language {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "zh" | "zh-cn" | "chinese" => Some(Self::Zh),
+            "en" | "en-us" | "english" => Some(Self::En),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Zh => "zh",
+            Self::En => "en",
+        }
+    }
+
+    pub fn toggled(self) -> Self {
+        match self {
+            Self::Zh => Self::En,
+            Self::En => Self::Zh,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Language {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        Ok(Self::parse(&raw).unwrap_or_default())
+    }
+}
+
+impl fmt::Display for Language {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateChannel {
+    #[default]
+    Stable,
+    Beta,
+}
+
+impl UpdateChannel {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "stable" => Some(Self::Stable),
+            "beta" => Some(Self::Beta),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Beta => "beta",
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for UpdateChannel {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        Ok(Self::parse(&raw).unwrap_or_default())
+    }
+}
 
 fn default_scale() -> f64 {
     CursorScale::default().value()
@@ -24,6 +134,12 @@ pub struct Config {
     pub cursor_scale: f64,
     #[serde(default = "default_keep_cursor_on_quit")]
     pub keep_cursor_on_quit: bool,
+    #[serde(default)]
+    pub appearance_mode: AppearanceMode,
+    #[serde(default)]
+    pub language: Language,
+    #[serde(default)]
+    pub update_channel: UpdateChannel,
 }
 
 impl Default for Config {
@@ -32,6 +148,9 @@ impl Default for Config {
             selected_theme_id: None,
             cursor_scale: CursorScale::default().value(),
             keep_cursor_on_quit: DEFAULT_KEEP_CURSOR_ON_QUIT,
+            appearance_mode: AppearanceMode::Light,
+            language: Language::Zh,
+            update_channel: UpdateChannel::Stable,
         }
     }
 }
@@ -47,6 +166,9 @@ impl Config {
                 .filter(|id| !id.is_empty()),
             cursor_scale: scale.value(),
             keep_cursor_on_quit: self.keep_cursor_on_quit,
+            appearance_mode: self.appearance_mode,
+            language: self.language,
+            update_channel: self.update_channel,
         }
     }
 
@@ -110,6 +232,9 @@ mod tests {
         assert_eq!(config.selected_theme_id, None);
         assert_eq!(config.cursor_scale, 1.0);
         assert!(config.keep_cursor_on_quit);
+        assert_eq!(config.appearance_mode, AppearanceMode::Light);
+        assert_eq!(config.language, Language::Zh);
+        assert_eq!(config.update_channel, UpdateChannel::Stable);
     }
 
     #[test]
@@ -130,6 +255,7 @@ mod tests {
             selected_theme_id: Some("orange".into()),
             cursor_scale: 0.75,
             keep_cursor_on_quit: false,
+            ..Config::default()
         };
         config.save(&path).unwrap();
         assert_eq!(Config::load(&path), config);
@@ -144,6 +270,7 @@ mod tests {
             selected_theme_id: None,
             cursor_scale: 9.0,
             keep_cursor_on_quit: true,
+            ..Config::default()
         };
         clamped.save(&path).unwrap();
         assert_eq!(Config::load(&path).cursor_scale, 1.0);
@@ -152,6 +279,7 @@ mod tests {
             selected_theme_id: None,
             cursor_scale: -3.0,
             keep_cursor_on_quit: true,
+            ..Config::default()
         };
         low.save(&path).unwrap();
         assert_eq!(Config::load(&path).cursor_scale, 0.5);
@@ -160,6 +288,7 @@ mod tests {
             selected_theme_id: None,
             cursor_scale: f64::NAN,
             keep_cursor_on_quit: true,
+            ..Config::default()
         };
         nan.save(&path).unwrap();
         assert_eq!(Config::load(&path).cursor_scale, 1.0);
@@ -182,6 +311,45 @@ mod tests {
         assert_eq!(loaded.selected_theme_id.as_deref(), Some("calico"));
         assert_eq!(loaded.cursor_scale, 1.0);
         assert!(loaded.keep_cursor_on_quit);
+        // New fields default cleanly when reading an old config.json.
+        assert_eq!(loaded.appearance_mode, AppearanceMode::Light);
+        assert_eq!(loaded.language, Language::Zh);
+        assert_eq!(loaded.update_channel, UpdateChannel::Stable);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn new_preferences_round_trip_and_invalid_values_fall_back() {
+        let dir = temp_dir("prefs");
+        let path = dir.join("config.json");
+        let config = Config {
+            selected_theme_id: Some("orange".into()),
+            cursor_scale: 0.75,
+            keep_cursor_on_quit: false,
+            appearance_mode: AppearanceMode::Dark,
+            language: Language::En,
+            update_channel: UpdateChannel::Beta,
+        };
+        config.save(&path).unwrap();
+        let raw = fs::read_to_string(&path).unwrap();
+        assert!(raw.contains("\"appearance_mode\": \"dark\""));
+        assert!(raw.contains("\"language\": \"en\""));
+        assert!(raw.contains("\"update_channel\": \"beta\""));
+        assert_eq!(Config::load(&path), config);
+
+        // Unknown enum spellings never brick the whole config file.
+        fs::write(
+            &path,
+            br#"{"selected_theme_id":"black","cursor_scale":0.5,"keep_cursor_on_quit":false,"appearance_mode":"sepia","language":"fr","update_channel":"nightly"}"#,
+        )
+        .unwrap();
+        let loaded = Config::load(&path);
+        assert_eq!(loaded.selected_theme_id.as_deref(), Some("black"));
+        assert_eq!(loaded.cursor_scale, 0.5);
+        assert!(!loaded.keep_cursor_on_quit);
+        assert_eq!(loaded.appearance_mode, AppearanceMode::Light);
+        assert_eq!(loaded.language, Language::Zh);
+        assert_eq!(loaded.update_channel, UpdateChannel::Stable);
         let _ = fs::remove_dir_all(dir);
     }
 }

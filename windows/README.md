@@ -1,95 +1,110 @@
-# PawCursor for Windows（切片 1：核心引擎 + CLI）
+# PawCursor for Windows（切片 2：核心引擎 + CLI + 托盘小视窗）
 
-Windows 10/11 x64 的 Rust 原生实现。本切片交付跨平台核心库 `paw-cursor-core` 与命令行工具 `paw-cursor-cli`；托盘小视窗应用在切片 2 交付。技术决定见 [决定 0002](../docs/decisions/0002-windows-rust-native.md)，完整方案见 [Windows 版方案](../docs/plans/windows-v1.md)。
+Windows 10/11 x64 的 Rust 原生实现（不依赖 Electron/WebView2/.NET，绿色免安装单文件 `PawCursor.exe`）。技术决定见 [决定 0002](../docs/decisions/0002-windows-rust-native.md)，完整方案见 [Windows 版方案](../docs/plans/windows-v1.md)，UI/交互/图标/双语规范见 [UI 与交互定稿规范](../docs/plans/ui-redesign-v1.md)。
 
 ## 目录
 
 | 路径 | 内容 |
 |---|---|
-| `crates/paw-cursor-core` | 纯 Rust 核心库：编译期嵌入 8 套内置猫爪（仅 12 个 Windows 状态）、自定义 `paw.json + PNG` 皮肤目录、`0.5×～1.0×` 缩放与透明画布渲染、32-bit BGRA DIB `.cur`/`.ani` 编码与结构自检、17 槽位映射、注册表抽象与防污染备份/还原、偏好与共享状态机 |
-| `crates/paw-cursor-cli` | `paw-cursor-cli` 命令行工具 |
-| `../.github/workflows/windows-build.yml` | `windows-latest` CI：单测、Release 构建、全部皮肤校验与导出、上传 `paw-cursor-cli.exe` Artifact |
+| `crates/paw-cursor-core` | 纯 Rust 核心库：嵌入 8 套猫爪的 12 个 Windows 状态（约 0.41 MiB）、自定义 `paw.json + PNG` 目录、`0.5×～1.0×` 缩放与透明画布渲染、32-bit BGRA DIB `.cur`/`.ani` 编码与自检、17 槽位映射与防污染备份/还原、偏好配置（含外观/语言/更新通道）、8 格状态规则、双语字典、语义化版本通道比较、预览图 `alpha > 8` 光学居中与轻量解码、`.ico`/图标 DIB 编码 |
+| `crates/paw-cursor-cli` | `paw-cursor-cli` 命令行工具（`list` / `validate` / `export` / `apply` / `restore` / `status`） |
+| `crates/paw-cursor-app` | `PawCursor.exe` 托盘小视窗（Win32 + GDI+ + 系统 WinHTTP，无 `image`/高层 `windows`/WebView2/重型 HTTP crate；`build.rs` 编译期生成纯白底扁平彩色猫爪多尺寸 `.ico`、Per-Monitor V2 清单与 `.rc` 资源） |
+| `../.github/workflows/windows-build.yml` | `windows-latest` CI：单测、依赖红线检查、Release 构建 CLI 与 `PawCursor.exe`、8 套皮肤校验导出、打包 `PawCursor-windows-x64.zip` 并硬断言 **≤ 3 MB**、上传 Artifact |
 
-## 命令行用法
+## 桌面功能（PawCursor.exe）
+
+- **托盘图标（方案 3）**：GDI+ 运行时渲染 `16/24/32 px` DPI 适配 `HICON`；已启用猫爪＝实心剪影＋3 条透明镂空趾缝＋柔和绿点，系统鼠标＝空心轮廓＋3 条趾缝；自动读取 `SystemUsesLightTheme` 切换深炭/暖白主色。
+- **单实例与托盘宿主**：`Local\PawCursorSingleInstance` Named Mutex；二次启动调用 `AllowSetForegroundWindow(existing_pid)` 后发自定义消息唤起小视窗。宿主窗口为不可见顶层 `WS_POPUP | WS_EX_TOOLWINDOW`（非 `HWND_MESSAGE`），监听 `TaskbarCreated` 在 Explorer 重启后自动重建图标。
+- **托盘交互**：左键展开/收起；右键原生菜单「打开小视窗 / 还原系统鼠标 / 退出应用」严格配 `SetForegroundWindow` + `PostMessageW(WM_NULL)`。失焦 `WM_ACTIVATE(WA_INACTIVE)` 自动隐藏并带 ~200 ms 防反跳；按 `Esc` 收起。弹窗用 `Shell_NotifyIconGetRect` + `MonitorFromPoint` + `GetDpiForMonitor` + `rcWork` 钳位，关闭后释放预览缓存与双缓冲位图。
+- **柔白/暖炭暗色小视窗（GDI+ 抗锯齿双缓冲）**：逻辑宽 `330 px`、总高 `570 px`，主页↔设置页顶栏/中区/底栏严格锁定 0px 抖动；顶栏两行无 Logo + 右上还原按钮（活跃会话期间即使自定义目录被删也可点）；实时预览舞台按 `alpha > 8` 像素包围盒光学居中（保留 `link` 相对 `arrow` 真实缩小比例），支持 6 态微胶囊、系统鼠标态固定居中经典 Windows 白底黑边箭头且 6 态灰显；4×2 猫爪卡片网格；滑块跟随 Popper 气泡（`0.75× · 24 pt`）；左下低调退出应用 + 右下间距 `10px` 的更新图标按钮（hover 浮出提示，WinHTTP 检查 GitHub Releases，发现新版可直接打开下载页）与设置按钮（再点返回主页）。
+- **设置页（固定同高、滚轮/拖动纵向滚动）**：开机自启（`HKCU\...\Run\PawCursor` 严格双引号包裹路径，打开面板时自动同步移动后的 exe 路径）、退出时保留（默认开；关闭则退出/注销前还原并清空选择）、外观浅/暗、中/English 实时切换、自定义目录（先 `create_dir_all` 再打开资源管理器）、稳定版/测试版通道、问题反馈 `jasperxu3@gmail.com`（邮件/复制邮箱）、最底部居中纯白底彩色 App Logo + `Paw Cursor` + `by Meowhile` + 版本号。
+- **后台串行执行与并发防护**：所有 `.cur`/`.ani` 写入、注册表（光标 17 槽位 + Run 键）与 `SystemParametersInfoW(SPI_SETCURSORS, 0, NULL, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE)` 都在单一后台线程按递增 `op_gen` 执行；写注册表前复核 `op_gen` 未过期。滑块 150 ms 防抖；切换/还原/退出立即取消待执行防抖；`WM_QUERYENDSESSION`/`WM_ENDSESSION` 在关闭保留时递增 `op_gen` 等事务结束再还原。禁用 `std::fs::canonicalize()` 的 `\\?\` 路径。
+- **自定义猫爪热加载**：每次展开小视窗重扫 `%LOCALAPPDATA%\PawCursor\Themes\`；损坏目录跳过，不影响内置 8 套与当前会话。
+
+## 数据目录与配置
 
 Windows 下的数据目录为 `%LOCALAPPDATA%\PawCursor\`：
 
 - `backup.json`：首次换肤时对原注册表 `Scheme Source`、`(Default)` 与 17 槽位的完整快照（活跃会话期间不覆写原快照字段）；
-- `config.json`：`selected_theme_id`、`cursor_scale`（默认 `1.0`）、`keep_cursor_on_quit`（默认 `true`）；
+- `config.json`：`selected_theme_id`、`cursor_scale`（默认 `1.0`）、`keep_cursor_on_quit`（默认 `true`）、`appearance_mode`（`light`/`dark`，默认 `light`）、`language`（`zh`/`en`，默认 `zh`）、`update_channel`（`stable`/`beta`，默认 `stable`）；旧版配置缺少新字段时自动取默认值；
 - `Active\gen-<unix_ms>-<pid>-<seq>\`：本次生成的 12 个 `.cur`/`.ani` 文件；
 - `Themes\<dir>\`：自定义猫爪目录（`paw.json + PNG`，最低要求 `paw.json` 有效且包含 `arrow` 与可用 PNG，其余 11 种缺失时回退 `arrow`）。
+
+## 命令行用法
 
 ```powershell
 # 列出 8 套内置猫爪及 %LOCALAPPDATA%\PawCursor\Themes 下的自定义猫爪
 paw-cursor-cli.exe list
-
 # 校验任意皮肤目录（art/orange、art/placeholder 或自定义目录）
 paw-cursor-cli.exe validate art\orange
 paw-cursor-cli.exe validate art\placeholder
-
-# 导出 12 个 .cur/.ani（11 个 .cur + wait.ani，自动 verify_cur/verify_ani 自检）
+# 导出 12 个 .cur/.ani（自动 verify_cur/verify_ani 自检）
 paw-cursor-cli.exe export orange --scale 0.75 --out out-orange
-paw-cursor-cli.exe export art\placeholder --scale 0.5 --out out-placeholder
-
-# 换上猫爪（Windows 10/11 真机；写 HKCU\Control Panel\Cursors 并 SPI_SETCURSORS 立即生效）
+# 换上猫爪 / 查看状态 / 精准还原系统光标（仅 Windows 真机修改系统状态）
 paw-cursor-cli.exe apply orange --scale 0.75
-paw-cursor-cli.exe apply black --scale 1.0
-
-# 查看当前活跃猫爪、倍率、备份状态与生成目录
 paw-cursor-cli.exe status
-
-# 按 backup.json 精准还原系统光标（原值类型、未展开原字符串、原键名大小写）
 paw-cursor-cli.exe restore
 ```
 
-`--scale` 只接受 `0.5 … 1.0` 内的有限数字；非数字、`NaN`/`inf` 或越界值会报错并以非零码退出，不会静默钳位。`apply` / `restore` 在非 Windows 平台返回明确提示且不修改任何系统状态。实机换肤后请务必 `restore`；`backup.json` 里的原快照可跨多次 `apply` 保留。
+`--scale` 只接受 `0.5 … 1.0` 内的有限数字；`apply`/`restore` 在非 Windows 平台返回明确提示且不修改任何系统状态。实机换肤后请务必 `restore`；`PawCursor.exe` 与 CLI 共享同一份 `backup.json` / `config.json` / `Active/` 契约。
 
-> Windows SmartScreen：首版不做代码签名，首次下载运行 `paw-cursor-cli.exe` 时可能提示「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」即可。程序免管理员权限，无 UAC 弹窗。
+> **Windows SmartScreen**：首版不做代码签名，首次下载运行 `PawCursor.exe` 或 `paw-cursor-cli.exe` 时可能提示「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」即可。程序免管理员权限，无 UAC 弹窗、无控制台黑框。
 
 ## 本地验证与 CI
 
-在仓库根目录运行（macOS / Linux 也可跑跨平台核心单测；本机 Rust 位于 `~/.cargo/bin`）：
+在仓库根目录运行（macOS / Linux 可跑跨平台核心与纯 UI 逻辑单测；本机 Rust 位于 `~/.cargo/bin`）：
 
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH"
-export CARGO_TARGET_DIR="$PWD/.run/windows-core-cli/target"
+export CARGO_TARGET_DIR="$PWD/.run/windows-tray-app/target"
 
-# 核心库全量单测（8 套嵌入资源、自定义目录、缩放、CUR/ANI、备份还原 Mock、配置与状态机）
-cargo test --manifest-path windows/Cargo.toml -p paw-cursor-core
-
-# 全 workspace 单测（含 CLI 参数解析、非法 --scale、8 套皮肤 export 校验）
+# 全 workspace 单测（核心 + CLI + App 纯 UI/布局/色板逻辑；共 87 项）
 cargo test --manifest-path windows/Cargo.toml --workspace
 
-# Windows 目标静态检查（验证全部 Win32 代码与 windows-sys features）
-cargo check --manifest-path windows/Cargo.toml --workspace --target x86_64-pc-windows-msvc
+# Windows 目标静态检查（验证全部 Win32 / GDI+ / WinHTTP 代码与 windows-sys features）
+cargo check --manifest-path windows/Cargo.toml --workspace --all-targets --target x86_64-pc-windows-msvc
 
-# CLI 冒烟
-cargo run --manifest-path windows/Cargo.toml -p paw-cursor-cli -- validate art/orange
-cargo run --manifest-path windows/Cargo.toml -p paw-cursor-cli -- validate art/placeholder
-cargo run --manifest-path windows/Cargo.toml -p paw-cursor-cli -- export orange --scale 0.75 --out .run/windows-core-cli/out-orange
+# 检查依赖树红线（应无 image / 高层 windows / WebView2 / 重型 HTTP crate）
+cargo tree --manifest-path windows/Cargo.toml --workspace --target x86_64-pc-windows-msvc
 ```
+
+单测只使用内存 `MockRegistry` / 临时目录 / 纯函数，不读写真实注册表、不开机启动项、不联网；Windows 加载测试只调用 `LoadImageW`/`GetIconInfo`。`PawCursor.exe` 的真机网络检查只在用户点击更新时由后台线程发起 WinHTTP 请求。
 
 GitHub Actions 流水线 `.github/workflows/windows-build.yml` 在 `push` 到 `wip/**`/`dev`/`main`、`pull_request` 与 `workflow_dispatch` 时触发，`windows-latest` 上依次执行：
 
-1. `cargo test --manifest-path windows/Cargo.toml --workspace`（包含不修改注册表的 `LoadImageW + GetIconInfo` Win32 加载测试）；
-2. `cargo build --manifest-path windows/Cargo.toml --release -p paw-cursor-cli`；
-3. `paw-cursor-cli.exe validate art/placeholder`、校验并导出全部 8 套内置猫爪（`0.5` / `0.75` / `1.0` 三档）；
-4. 上传 `paw-cursor-cli.exe` Artifact（`paw-cursor-cli-windows-x64`）供设计师真机下载试用。
+1. `cargo test --manifest-path windows/Cargo.toml --workspace`；
+2. 依赖红线检查；
+3. `cargo build --release -p paw-cursor-cli -p paw-cursor-app`；
+4. `paw-cursor-cli.exe validate art/placeholder`、校验并导出全部 8 套内置猫爪（`0.5` / `0.75` / `1.0` 三档）；
+5. 打包 `PawCursor-windows-x64.zip`（含 `PawCursor.exe` 与 `README.txt`），硬断言 zip **≤ 3 MB（3,145,728 字节）**；
+6. 上传 `PawCursor-windows-x64`（zip + `PawCursor.exe`）与 `paw-cursor-cli` Artifact 供真机下载。
 
-测试只使用内存 `MockRegistry` / 临时目录，不读写真实 Windows 注册表、不开机启动项；Windows 加载测试只调用 `LoadImageW`/`GetIconInfo`。
+## Windows 10/11 真机验收清单
 
-## Windows 10/11 切片 1 真机验收清单
+从 CI Artifact 下载 `PawCursor-windows-x64.zip`（或 `PawCursor.exe`）与 `paw-cursor-cli.exe`，在 Windows 10/11 x64 上以普通用户（非管理员）运行：
 
-从 CI Artifact 下载 `paw-cursor-cli.exe`，在 Windows 10/11 x64 上以普通用户（非管理员）运行：
+### 切片 1 · 命令行
+- [ ] `paw-cursor-cli.exe list` 按推荐顺序列出 8 套内置猫爪（`orange`、`black`、`calico`、`tuxedo`、`blue-white`、`white`、`silver-tabby`、`siamese`）；放入自定义目录后能列出，损坏目录被跳过并提示。
+- [ ] `validate art\orange` 与 `validate art\placeholder` 成功；`export` 全部 8 套在 `0.5/0.75/1.0` 均产出 11 个 `.cur` + `wait.ani`。
+- [ ] `apply orange --scale 1.0` 后鼠标立即变为橘猫爪，17 槽位对应光标全部生效、热点准确；`status` 显示活跃猫爪、倍率、备份状态与生成目录。
+- [ ] 依次 `apply` 其余 7 套与 `0.5/0.75/1.0` 三档：大小变化明显、边缘清晰无黑边；多次 `apply` 不覆写 `backup.json` 原快照。
+- [ ] 150% 与 200% 高 DPI 下 `wait`/`AppStarting` 24 帧流畅不糊；`apply` 后重启电脑仍保持猫爪；`restore` 精准还原原方案（含 `REG_EXPAND_SZ` 原始未展开路径与原键名大小写），`Active\gen-*` 清理。
+- [ ] 自定义猫爪仅含 `arrow` 时其余状态自动回退；损坏 `paw.json`/缺 `arrow`/损坏 PNG 报错且不破坏当前光标。
 
-- [ ] `paw-cursor-cli.exe list` 按推荐顺序列出 8 套内置猫爪（`orange`、`black`、`calico`、`tuxedo`、`blue-white`、`white`、`silver-tabby`、`siamese`）；`%LOCALAPPDATA%\PawCursor\Themes\` 放入自定义 `paw.json + PNG` 目录后能列出，损坏目录被跳过并提示。
-- [ ] `validate art\orange` 与 `validate art\placeholder` 成功（若本地无 `art/`，用 `export orange` 等内置 ID 验证；占位皮肤可 `export art\placeholder`）。
-- [ ] `apply orange --scale 1.0` 后鼠标立即变为橘猫爪，`arrow`/`help`/`IBeam`/`Hand`/`No`/`SizeNS`/`SizeWE`/`SizeNWSE`/`SizeNESW`/`SizeAll` 等系统光标全部生效，热点位置符合预期；`status` 显示活跃猫爪、倍率、备份状态与生成目录。
-- [ ] 依次 `apply` 其余 7 套内置猫爪，全部即时换上无残留；再次 `apply` 不同倍率时 `backup.json` 原快照字段未被覆写。
-- [ ] `apply orange --scale 0.5`、`--scale 0.75`、`--scale 1.0` 三档大小变化明显且边缘清晰、无黑边；热点仍然对准。
-- [ ] 在 150% 与 200% 显示缩放（高 DPI）下观察 `wait`/`AppStarting` 动画：24 帧流畅循环、大小正确、无模糊拉伸；`arrow` 等静态光标清晰。若某机型多尺寸 `.ani` 显示异常，记录机型/DPI 以便切片 2 启用单尺寸 `.ani` 降级兜底（核心已支持 `ani_sizes`）。
-- [ ] `apply orange --scale 0.75` 后重启电脑（不退出会话）鼠标仍保持橘猫爪 75%（依赖 HKCU 持久化与 `Active\gen-*` 文件保留）。
-- [ ] `restore` 后系统光标恢复为换肤前的主题/方案（包括原本自定义的指针方案、`REG_EXPAND_SZ` 原始未展开路径与原键名大小写），`status` 显示无活跃会话，`Active\gen-*` 被清理。
-- [ ] 若中途曾 `apply` 多次，`restore` 仍还原到第一次 `apply` 之前的原始状态。
-- [ ] 自定义猫爪：在 `%LOCALAPPDATA%\PawCursor\Themes\<name>\` 放入仅含 `arrow` 的 `paw.json + PNG`，`apply <name>` 后其余光标自动回退到 `arrow`；损坏 `paw.json` / 缺 `arrow` / 损坏 PNG 时命令报错且不破坏当前光标。
-- [ ] 非 Windows 平台上 `apply`/`restore` 返回明确提示并非零退出；本项目仓库内 `cargo test --workspace` 全绿。
+### 切片 2 · 托盘小视窗
+- [ ] 双击 `PawCursor.exe`：无 UAC 弹窗、无控制台黑框，任务栏右下角出现方案 3 猫爪托盘图标（浅/深任务栏主色自动适配）；重复启动不双开，自动唤起已有实例小视窗且置前。
+- [ ] 点击托盘图标左键展开小视窗，再点收起；点击视窗外或按 `Esc` 自动收起；连续点击托盘图标不会瞬间重弹（200 ms 防反跳）。
+- [ ] 右键托盘图标弹出原生菜单「打开小视窗 / 还原系统鼠标 / 退出应用」并正常执行；任务管理器结束 `explorer.exe` 并重启后托盘图标自动重建。
+- [ ] 小视窗在高 DPI（100%/150%/200%）下清晰不糊；主页↔设置页切换时顶栏/中区/底栏与窗口总高度 0px 抖动；设置页滚轮与鼠标拖动平滑滚动。
+- [ ] 预览舞台 6 态（默认/链接/文字/抓取/等待/禁用）切换流畅、光学居中（链接比默认略小且居中）；拖动滑块实时缩放预览并显示 Popper（如 `0.75× · 24 pt`），150 ms 防抖后系统光标生效且不卡顿。
+- [ ] 4×2 网格 8 套猫爪名称中英文正确、点击立即全系统生效、选中态暖杏边框+勾选角标；右上「还原系统鼠标」还原后 8 张卡片全部取消选中、按钮变「已是系统鼠标」。
+- [ ] 暗色模式（暖炭/暖白高可视）与浅色模式切换即时生效、重启记住；设置页中/English 实时切换全界面与 8 套猫爪名称。
+- [ ] 「还原系统鼠标」后拖滑块只保存倍率与预览，不换回猫爪；处于系统鼠标态时拨动开机自启/退出保留/外观/语言/通道只保存偏好，绝不意外套回猫爪。
+- [ ] 开机自动启动：开启后注册表 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `PawCursor` 为双引号包裹路径；把 exe 移到别处再打开小视窗会自动同步；重启登录后静待托盘，保持系统鼠标直到手动选择。关闭开关会删除该键。
+- [ ] 退出保留（默认开）：退出应用后任务管理器无残留进程，重启/重开 `PawCursor.exe` 重新接管高亮当前猫爪与还原按钮，且不覆写原始系统备份。
+- [ ] 退出保留关闭（方案 A）：退出前先还原系统鼠标并清空选择；重开或开机自启后保持系统鼠标、卡片全不选中；注销/关机（`WM_ENDSESSION`）同样先还原。
+- [ ] 自定义目录按钮在 `%LOCALAPPDATA%\PawCursor\Themes\` 不存在时自动创建并打开资源管理器；向其中放入 `paw.json + PNG` 后重新展开小视窗即热加载出现新卡片，删除该自定义目录后右上还原按钮仍可点、不卡死。
+- [ ] 删除自定义目录后从备份恢复/还原仍成功；`backup.json` 原快照未被猫爪覆写。
+- [ ] 更新图标按钮 hover 浮出「软件更新 / Check Updates」提示；联网点击检查 GitHub Releases（稳定/测试通道行为符合预期，有新版可打开下载页），断网时温和提示且不阻塞界面；设置页「检查更新」同样可用。
+- [ ] 问题反馈「邮件反馈」唤起 `mailto:jasperxu3@gmail.com?subject=Paw%20Cursor%20Feedback`，「复制邮箱」复制成功并出现「已复制邮箱」轻提示；设置页底部居中显示纯白底彩色 App Logo + `Paw Cursor` + `by Meowhile` + 版本号。
+- [ ] `PawCursor-windows-x64.zip ≤ 3 MB`；`%LOCALAPPDATA%\PawCursor\` 的 `config.json` 向后兼容旧配置；仓库 `cargo test --workspace` 与 CI 全绿。

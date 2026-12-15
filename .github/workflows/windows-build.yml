@@ -27,8 +27,18 @@ jobs:
       - name: Run workspace tests
         run: cargo test --manifest-path windows/Cargo.toml --workspace
 
-      - name: Build release CLI
-        run: cargo build --manifest-path windows/Cargo.toml --release -p paw-cursor-cli
+      - name: Assert dependency red lines (no image / high-level windows / WebView2 / heavy HTTP crates)
+        run: |
+          $tree = cargo tree --manifest-path windows/Cargo.toml --workspace --target x86_64-pc-windows-msvc --prefix none
+          $bad = $tree | Select-String -Pattern '\b(image|windows|reqwest|ureq|hyper|curl|tauri|webview2|egui|iced|native-tls|rustls)\s+v'
+          if ($bad) {
+            Write-Host $bad
+            Write-Error "Forbidden dependency detected in windows/ workspace"
+            exit 1
+          }
+
+      - name: Build release CLI and tray app
+        run: cargo build --manifest-path windows/Cargo.toml --release -p paw-cursor-cli -p paw-cursor-app
 
       - name: Validate placeholder and export all eight built-in skins
         run: |
@@ -60,9 +70,64 @@ jobs:
             }
           }
 
+      - name: Package PawCursor-windows-x64.zip (assert <= 3 MB)
+        run: |
+          $releaseDir = "windows\target\release"
+          $appExe = Join-Path $releaseDir "PawCursor.exe"
+          if (!(Test-Path $appExe)) { Write-Error "Missing $appExe"; exit 1 }
+
+          $dist = "dist\PawCursor-windows-x64"
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          Copy-Item $appExe (Join-Path $dist "PawCursor.exe") -Force
+
+          $readme = @"
+          Paw Cursor for Windows x64 (v1.4.0)
+          ==================================
+          Green portable build: no installer and no administrator/UAC prompt.
+
+          1. Double-click PawCursor.exe. A cat-paw icon appears in the system tray.
+          2. Left-click the tray icon to open the compact panel; right-click for
+             Open Panel / Restore System / Quit App.
+          3. Click a paw card to apply it immediately. Drag the size slider
+             (0.5x-1.0x, 150 ms debounce) or use Restore System to return to the
+             original Windows cursors.
+          4. Settings: Launch at Login (quoted HKCU Run key), Keep Cursor on Quit
+             (default on), Light/Dark, Chinese/English, custom themes folder,
+             Stable/Beta update channel, email feedback (jasperxu3@gmail.com).
+          5. Custom themes: %LOCALAPPDATA%\PawCursor\Themes\<name>\paw.json + PNG.
+             The folder is rescanned every time the panel opens.
+
+          SmartScreen: this first release is not code-signed. If Windows shows
+          "Windows protected your PC", click More info -> Run anyway.
+
+          Data lives in %LOCALAPPDATA%\PawCursor\. Keep Cursor on Quit = off
+          restores the original cursors and clears the selected paw on exit.
+          "@
+          Set-Content -Path (Join-Path $dist "README.txt") -Value $readme -Encoding UTF8
+
+          $zip = "dist\PawCursor-windows-x64.zip"
+          if (Test-Path $zip) { Remove-Item $zip -Force }
+          Compress-Archive -Path (Join-Path $dist "*") -DestinationPath $zip -CompressionLevel Optimal
+
+          $size = (Get-Item $zip).Length
+          Write-Host "PawCursor-windows-x64.zip size: $size bytes ($([math]::Round($size / 1MB, 2)) MB)"
+          if ($size -gt 3145728) {
+            Write-Error "PawCursor-windows-x64.zip is $size bytes, exceeds the 3 MB (3145728 bytes) limit"
+            exit 1
+          }
+
+      - name: Upload PawCursor artifact (zip + exe)
+        uses: actions/upload-artifact@v4
+        with:
+          name: PawCursor-windows-x64
+          path: |
+            dist/PawCursor-windows-x64.zip
+            windows/target/release/PawCursor.exe
+          if-no-files-found: error
+
       - name: Upload CLI artifact
         uses: actions/upload-artifact@v4
         with:
-          name: paw-cursor-cli-windows-x64
+          name: paw-cursor-cli
           path: windows/target/release/paw-cursor-cli.exe
           if-no-files-found: error

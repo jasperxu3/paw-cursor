@@ -1,0 +1,724 @@
+//! GDI+ double-buffered painting for the 330 px logical popover.
+
+use super::gdi::{Align, Painter};
+use super::{App, APP_ICON_48};
+use crate::palette::Palette;
+use crate::ui::{
+    error_banner_layout, footer_layout, format_popper, header_layout, main_layout, settings_layout,
+    slider_x_for_pt, Rect, UpdateUi, View,
+};
+use paw_cursor_core::{theme_display_name, tr, Language};
+use windows_sys::Win32::Graphics::Gdi::HDC;
+
+fn palette(app: &App) -> Palette {
+    Palette::for_mode(app.config.appearance_mode)
+}
+
+fn font_for(lang: Language) -> &'static str {
+    match lang {
+        Language::Zh => "Microsoft YaHei UI",
+        Language::En => "Segoe UI",
+    }
+}
+
+fn display_font(lang: Language) -> &'static str {
+    match lang {
+        Language::Zh => "Microsoft YaHei UI",
+        Language::En => "Segoe UI",
+    }
+}
+
+fn mono_font() -> &'static str {
+    "Consolas"
+}
+
+pub fn render_panel(app: &App, hdc: HDC, width_px: i32, height_px: i32) {
+    let Some(painter) = Painter::from_hdc(hdc, app.scale) else {
+        return;
+    };
+    let pal = palette(app);
+    let lang = app.config.language;
+    let font = font_for(lang);
+    let d_font = display_font(lang);
+    painter.clear(pal.bg);
+
+    draw_header(app, &painter, &pal, lang, font, d_font);
+
+    match app.ui.view {
+        View::Main => draw_main(app, &painter, &pal, lang, font, d_font),
+        View::Settings => draw_settings(app, &painter, &pal, lang, font, d_font),
+    }
+
+    draw_footer(app, &painter, &pal, lang, font);
+    draw_error_banner(app, &painter, &pal, lang, font);
+    draw_toast(app, &painter, &pal, lang, font);
+    let _ = (width_px, height_px);
+}
+
+fn draw_header(app: &App, p: &Painter, pal: &Palette, lang: Language, font: &str, d_font: &str) {
+    let h = header_layout();
+    p.fill_rect(0.0, 0.0, 330.0, h.rect.h, pal.bg);
+    p.text("Paw Cursor", h.brand.x, h.brand.y, h.brand.w, h.brand.h, 14.0, pal.text, true, Align::Left, d_font);
+
+    match app.ui.view {
+        View::Main => {
+            let (dot, text) = if app.session.active {
+                (Some(pal.green), tr(lang, "head.active"))
+            } else {
+                (Some(pal.text3), tr(lang, "head.system"))
+            };
+            let mut tx = h.subtitle.x;
+            if let Some(dot) = dot {
+                p.fill_circle(h.subtitle.x + 2.5, h.subtitle.y + 7.0, 2.5, dot);
+                p.fill_circle(h.subtitle.x + 2.5, h.subtitle.y + 7.0, 4.5, pal.green_soft);
+                tx += 10.0;
+            }
+            p.text(text, tx, h.subtitle.y, h.subtitle.w - 10.0, h.subtitle.h, 10.2, pal.text2, true, Align::Left, font);
+        }
+        View::Settings => {
+            p.text(tr(lang, "head.settings"), h.subtitle.x, h.subtitle.y, h.subtitle.w, h.subtitle.h, 10.2, pal.text3, false, Align::Left, font);
+        }
+    }
+
+    // Restore system mouse pill.
+    let r = h.restore;
+    let (fill, border, fg, label) = if app.session.active {
+        (pal.card, pal.border_strong, pal.text, tr(lang, "restore.label"))
+    } else {
+        (pal.soft, pal.border, pal.text3, tr(lang, "restore.active"))
+    };
+    p.fill_round_rect(r.x, r.y, r.w, r.h, r.h / 2.0, fill);
+    p.stroke_round_rect(r.x, r.y, r.w, r.h, r.h / 2.0, border, 1.0);
+    // Small reset icon.
+    let ix = r.x + 8.0;
+    let iy = r.y + 9.5;
+    p.arc(ix, iy, 9.0, 9.0, 30.0, 290.0, fg, 1.5);
+    p.line(ix + 8.8, iy + 0.4, ix + 8.8, iy + 4.2, fg, 1.5);
+    p.line(ix + 8.8, iy + 0.4, ix + 5.2, iy + 0.4, fg, 1.5);
+    p.text(label, r.x + 20.0, r.y, r.w - 26.0, r.h, 10.2, fg, true, Align::Left, font);
+}
+
+fn draw_main(app: &App, p: &Painter, pal: &Palette, lang: Language, font: &str, d_font: &str) {
+    let layout = main_layout(app.catalog.themes.len(), app.ui.grid_scroll);
+    let system = !app.session.active;
+    let lang_name = |id: &str, manifest_name: &str| -> String {
+        theme_display_name(id, manifest_name, lang).to_string()
+    };
+
+    // --- Stage card ---
+    let sc = layout.stage_card;
+    p.fill_round_rect(sc.x, sc.y, sc.w, sc.h, 20.0, pal.stage_card);
+    p.stroke_round_rect(sc.x, sc.y, sc.w, sc.h, 20.0, pal.border, 1.0);
+
+    let stage_title = if system {
+        tr(lang, "stage.system").to_string()
+    } else if let Some(id) = app.session.selected_theme_id.as_deref() {
+        match app.catalog.find(id) {
+            Some(theme) => lang_name(id, &theme.name),
+            None if !app.active_theme_name.is_empty() => app.active_theme_name.clone(),
+            None => id.to_string(),
+        }
+    } else {
+        tr(lang, "stage.system").to_string()
+    };
+    let meta = layout.stage_meta;
+    p.text(&stage_title, meta.x, meta.y, meta.w * 0.6, meta.h, 13.5, pal.text, true, Align::Left, d_font);
+    let state_label = if system {
+        tr(lang, "stage.system.arrow").to_string()
+    } else {
+        tr(lang, app.ui.preview.label_key()).to_string()
+    };
+    let pt = app.scale_pt;
+    let meta_right = format!("{} · {} pt", state_label, pt);
+    p.text(&meta_right, meta.x + meta.w * 0.4, meta.y, meta.w * 0.6, meta.h, 9.5, pal.text3, false, Align::Right, font);
+
+    // Stage viewport with subtle radial disc + dot grid.
+    let sv = layout.stage_view;
+    p.fill_round_rect(sv.x, sv.y, sv.w, sv.h, 16.0, pal.stage);
+    p.stroke_round_rect(sv.x, sv.y, sv.w, sv.h, 16.0, pal.border, 1.0);
+    p.set_clip_rect(sv.x + 1.0, sv.y + 1.0, sv.w - 2.0, sv.h - 2.0);
+    let mut dy = sv.y + 6.0;
+    while dy < sv.y + sv.h {
+        let mut dx = sv.x + 6.0;
+        while dx < sv.x + sv.w {
+            p.fill_circle(dx, dy, 0.8, pal.stage_dot);
+            dx += 12.0;
+        }
+        dy += 12.0;
+    }
+    let disc_cx = sv.x + sv.w / 2.0;
+    let disc_cy = sv.y + sv.h / 2.0;
+    p.fill_circle(disc_cx, disc_cy, 54.0, pal.disc_bg);
+    p.stroke_circle(disc_cx, disc_cy, 54.0, pal.border, 1.0);
+    let preview_px = (pt as f32 * 2.8).clamp(20.0, 120.0);
+    if system {
+        draw_system_arrow(p, disc_cx, disc_cy, preview_px, pal);
+    } else if let Some(preview) = app.preview.as_ref() {
+        let (dx, dy) = preview.optical.translate_px(preview_px, preview_px);
+        let dest_x = disc_cx - preview_px / 2.0 + dx;
+        let dest_y = disc_cy - preview_px / 2.0 + dy;
+        p.draw_rgba(
+            preview.width,
+            preview.height,
+            &preview.pixels,
+            (dest_x, dest_y, preview_px, preview_px),
+        );
+    }
+    p.reset_clip();
+
+    // 6 state pills.
+    for (idx, pill) in layout.pills.iter().enumerate() {
+        let state = crate::ui::PreviewState::from_index(idx);
+        let active = !system && app.ui.preview == state;
+        let blocked = system;
+        let (bg, border, fg, bold) = if blocked {
+            (pal.soft, pal.border, pal.text3, false)
+        } else if active {
+            (pal.accent_soft, pal.accent_border, pal.accent_text, true)
+        } else {
+            (pal.card, pal.border, pal.text2, false)
+        };
+        p.fill_round_rect(pill.x, pill.y, pill.w, pill.h, pill.h / 2.0, bg);
+        p.stroke_round_rect(pill.x, pill.y, pill.w, pill.h, pill.h / 2.0, border, 1.0);
+        p.text(
+            tr(lang, state.label_key()),
+            pill.x,
+            pill.y,
+            pill.w,
+            pill.h,
+            if lang == Language::En { 9.3 } else { 9.8 },
+            fg,
+            bold,
+            Align::Center,
+            font,
+        );
+    }
+
+    // --- 4×2 paw grid (custom themes scroll inside the fixed viewport) ---
+    let grid = layout.grid_viewport;
+    p.set_clip_rect(grid.x, grid.y, grid.w, grid.h);
+    for (idx, tile) in layout.tiles.iter().enumerate() {
+        let Some(theme) = app.catalog.themes.get(idx) else {
+            break;
+        };
+        let selected = !system
+            && app.session.selected_theme_id.as_deref() == Some(theme.id.as_str());
+        let (bg, border, border_w) = if selected {
+            (pal.selected_tile, pal.accent_border, 1.4)
+        } else {
+            (pal.card, pal.border, 1.0)
+        };
+        p.fill_round_rect(tile.x, tile.y, tile.w, tile.h, 16.0, bg);
+        p.stroke_round_rect(tile.x, tile.y, tile.w, tile.h, 16.0, border, border_w);
+        if selected {
+            p.stroke_round_rect(
+                tile.x - 1.0,
+                tile.y - 1.0,
+                tile.w + 2.0,
+                tile.h + 2.0,
+                17.0,
+                pal.accent_ring,
+                2.0,
+            );
+        }
+        if let Some(Some(thumb)) = app.tiles.get(idx) {
+            let (odx, ody) = thumb.optical.translate_px(34.0, 34.0);
+            p.draw_rgba(
+                thumb.width,
+                thumb.height,
+                &thumb.pixels,
+                (
+                    tile.x + (tile.w - 34.0) / 2.0 + odx,
+                    tile.y + 8.0 + ody,
+                    34.0,
+                    34.0,
+                ),
+            );
+        }
+        let name = lang_name(&theme.id, &theme.name);
+        let name_color = if selected { pal.text } else { pal.text2 };
+        p.text(
+            &name,
+            tile.x + 2.0,
+            tile.y + 44.0,
+            tile.w - 4.0,
+            16.0,
+            if lang == Language::En { 9.0 } else { 9.6 },
+            name_color,
+            selected,
+            Align::Center,
+            d_font,
+        );
+        if selected {
+            let cx = tile.x + tile.w - 12.0;
+            let cy = tile.y + 12.0;
+            p.fill_circle(cx, cy, 7.0, pal.accent);
+            p.line(cx - 3.0, cy, cx - 0.7, cy + 2.3, pal.white, 1.6);
+            p.line(cx - 0.7, cy + 2.3, cx + 3.3, cy - 2.2, pal.white, 1.6);
+        }
+    }
+    p.reset_clip();
+
+    // --- Size control card ---
+    let card = layout.size_card;
+    p.fill_round_rect(card.x, card.y, card.w, card.h, 18.0, pal.panel);
+    p.stroke_round_rect(card.x, card.y, card.w, card.h, 18.0, pal.border, 1.0);
+    p.text(
+        tr(lang, "size.label"),
+        card.x + 12.0,
+        card.y + 9.0,
+        140.0,
+        24.0,
+        11.0,
+        pal.text,
+        true,
+        Align::Left,
+        font,
+    );
+    let rr = layout.size_reset;
+    p.fill_round_rect(rr.x, rr.y, rr.w, rr.h, 8.0, pal.card);
+    p.stroke_round_rect(rr.x, rr.y, rr.w, rr.h, 8.0, pal.border_strong, 1.0);
+    let reset_label = if lang == Language::En {
+        format!("{} {}", tr(lang, "size.reset.word"), tr(lang, "size.reset.pt"))
+    } else {
+        tr(lang, "size.reset.pt").to_string()
+    };
+    p.text(&reset_label, rr.x, rr.y, rr.w, rr.h, 9.2, pal.text2, true, Align::Center, mono_font());
+
+    let track = layout.slider_track;
+    p.text("0.5×", card.x + 12.0, layout.slider_shell.y, 30.0, 18.0, 10.5, pal.text2, true, Align::Left, font);
+    p.text("1.0×", card.right() - 12.0 - 30.0, layout.slider_shell.y, 30.0, 18.0, 10.5, pal.text2, true, Align::Right, font);
+    p.fill_round_rect(track.x, track.y, track.w, track.h, track.h / 2.0, pal.track);
+    let thumb_x = slider_x_for_pt(app.scale_pt, track);
+    let fill_w = (thumb_x - track.x).max(0.0);
+    if fill_w > 0.5 {
+        p.fill_round_rect(track.x, track.y, fill_w, track.h, track.h / 2.0, pal.accent);
+    }
+    p.fill_circle(thumb_x, track.y + track.h / 2.0, 8.0, pal.thumb);
+    p.stroke_circle(thumb_x, track.y + track.h / 2.0, 8.0, pal.thumb_border, 1.0);
+
+    // Slider popper bubble.
+    if app.ui.popper_visible {
+        let text = format_popper(app.scale_pt);
+        let w = (Painter::text_width_estimate(&text, 9.8) + 20.0).max(66.0);
+        let h = 22.0;
+        let mut x = (thumb_x - w / 2.0).clamp(card.x + 6.0, card.right() - 6.0 - w);
+        let y = layout.slider_shell.y - 30.0;
+        if y < card.y - 4.0 {
+            x = x.max(card.x + 6.0);
+        }
+        p.fill_round_rect(x, y, w, h, 11.0, pal.popper_bg);
+        p.text(&text, x, y, w, h, 9.8, pal.popper_fg, true, Align::Center, mono_font());
+    }
+}
+
+fn draw_system_arrow(p: &Painter, cx: f32, cy: f32, size: f32, pal: &Palette) {
+    // Classic Windows white arrow with dark border, strictly visually centered.
+    // Normalized coordinates match the prototype system-cursor viewBox.
+    let raw = [
+        (8.0, 3.5),
+        (8.0, 24.4),
+        (13.1, 19.6),
+        (16.6, 27.7),
+        (19.9, 26.3),
+        (16.5, 18.3),
+        (23.7, 18.3),
+    ];
+    let (vx, vy, vw, vh): (f32, f32, f32, f32) = (7.0, 2.5, 17.7, 26.2);
+    let scale = size / vh.max(vw);
+    let ox = cx - (vx + vw / 2.0 - 7.0) * scale;
+    let oy = cy - (vy + vh / 2.0 - 2.5) * scale;
+    let pts: Vec<(f32, f32)> = raw
+        .iter()
+        .map(|&(x, y)| (ox + (x - vx) * scale, oy + (y - vy) * scale))
+        .collect();
+    p.fill_polygon(&pts, pal.white);
+    // Outline by stroking edges in dark ink.
+    let ink = 0xFF14_1216u32;
+    for pair in [
+        (pts[0], pts[1]),
+        (pts[1], pts[2]),
+        (pts[2], pts[3]),
+        (pts[3], pts[4]),
+        (pts[4], pts[5]),
+        (pts[5], pts[6]),
+        (pts[6], pts[0]),
+    ] {
+        p.line(pair.0 .0, pair.0 .1, pair.1 .0, pair.1 .1, ink, (size * 0.055).max(1.2));
+    }
+}
+
+fn draw_footer(app: &App, p: &Painter, pal: &Palette, lang: Language, font: &str) {
+    let f = footer_layout();
+    p.fill_rect(f.rect.x, f.rect.y, f.rect.w, f.rect.h, pal.footer);
+    p.line(f.rect.x, f.rect.y + 0.5, f.rect.right(), f.rect.y + 0.5, pal.border, 1.0);
+
+    let quit_hover = app.hover == crate::ui::Hit::FooterQuit;
+    let quit_color = if quit_hover { pal.text2 } else { pal.text3 };
+    p.text(tr(lang, "foot.quit"), f.quit.x, f.quit.y, f.quit.w, f.quit.h, 10.5, quit_color, false, Align::Center, font);
+
+    // Update icon button.
+    let u = f.update;
+    let u_hover = app.hover == crate::ui::Hit::FooterUpdate;
+    let u_bg = if app.ui.update == UpdateUi::Checking {
+        pal.accent_soft
+    } else {
+        pal.foot_btn_bg
+    };
+    p.fill_round_rect(u.x, u.y, u.w, u.h, 9.0, u_bg);
+    p.stroke_round_rect(
+        u.x,
+        u.y,
+        u.w,
+        u.h,
+        9.0,
+        if u_hover { pal.border_hover } else { pal.foot_btn_border },
+        1.0,
+    );
+    let ic = pal.text;
+    let cx = u.x + u.w / 2.0;
+    let cy = u.y + u.h / 2.0;
+    p.line(cx, cy - 5.0, cx, cy + 2.0, ic, 1.6);
+    p.line(cx, cy + 2.0, cx - 3.0, cy - 1.0, ic, 1.6);
+    p.line(cx, cy + 2.0, cx + 3.0, cy - 1.0, ic, 1.6);
+    p.line(cx - 5.0, cy + 5.0, cx + 5.0, cy + 5.0, ic, 1.6);
+    if matches!(app.ui.update, UpdateUi::Available { .. }) {
+        p.fill_circle(u.right() - 5.0, u.y + 5.0, 2.6, pal.accent);
+    }
+
+    // Settings button.
+    let s = f.settings;
+    let active = app.ui.view == View::Settings;
+    let s_hover = app.hover == crate::ui::Hit::FooterSettings;
+    let (bg, border, fg) = if active {
+        (pal.primary_bg, pal.primary_bg, pal.primary_fg)
+    } else if pal.is_dark {
+        (pal.foot_btn_bg, if s_hover { pal.border_hover } else { pal.foot_btn_border }, pal.text)
+    } else {
+        (pal.white, if s_hover { pal.border_hover } else { pal.foot_btn_border }, pal.text)
+    };
+    p.fill_round_rect(s.x, s.y, s.w, s.h, 9.0, bg);
+    p.stroke_round_rect(s.x, s.y, s.w, s.h, 9.0, border, 1.0);
+    let gx = s.x + 16.0;
+    let gy = s.y + s.h / 2.0;
+    p.stroke_circle(gx, gy, 3.4, fg, 1.5);
+    p.fill_circle(gx, gy, 1.2, fg);
+    for k in 0..8 {
+        let a = k as f32 * std::f32::consts::PI / 4.0;
+        p.line(
+            gx + a.cos() * 4.6,
+            gy + a.sin() * 4.6,
+            gx + a.cos() * 6.0,
+            gy + a.sin() * 6.0,
+            fg,
+            1.4,
+        );
+    }
+    p.text(tr(lang, "foot.settings.label"), s.x + 26.0, s.y, s.w - 30.0, s.h, 10.5, fg, active, Align::Left, font);
+
+    // Hover tooltip for the update button.
+    if u_hover {
+        let tip = tr(lang, "foot.update.tip");
+        let tw = Painter::text_width_estimate(tip, 10.0) + 18.0;
+        let tx = (u.right() - tw + 4.0).clamp(6.0, 330.0 - tw - 6.0);
+        let ty = u.y - 32.0;
+        p.fill_round_rect(tx, ty, tw, 24.0, 8.0, pal.toast_bg);
+        p.text(tip, tx, ty, tw, 24.0, 10.0, pal.toast_fg, true, Align::Center, font);
+    }
+}
+
+fn draw_settings(app: &App, p: &Painter, pal: &Palette, lang: Language, font: &str, d_font: &str) {
+    let l = settings_layout(app.ui.settings_scroll);
+    p.set_clip_rect(0.0, 56.0, 330.0, crate::ui::BODY_HEIGHT);
+
+    let group_label = |key: &str, card_top: f32| {
+        p.text(
+            tr(lang, key),
+            l.content.x + 4.0,
+            card_top - 16.0,
+            l.content.w - 8.0,
+            14.0,
+            9.5,
+            pal.text3,
+            true,
+            Align::Left,
+            font,
+        );
+    };
+
+    // Behavior group.
+    let behavior_top = l.launch_row.y;
+    let behavior_h = l.keep_row.bottom() - behavior_top;
+    group_label("group.behavior", behavior_top);
+    p.fill_round_rect(l.content.x, behavior_top, l.content.w, behavior_h, 16.0, pal.group_bg);
+    p.stroke_round_rect(l.content.x, behavior_top, l.content.w, behavior_h, 16.0, pal.border, 1.0);
+    p.line(l.keep_row.x, l.keep_row.y, l.keep_row.right(), l.keep_row.y, pal.divider, 1.0);
+    draw_setting_row(p, pal, lang, font, l.launch_row, &l.launch_switch, "set.launch.name", "set.launch.desc", app.autostart);
+    draw_setting_row(p, pal, lang, font, l.keep_row, &l.keep_switch, "set.keep.name", "set.keep.desc", app.config.keep_cursor_on_quit);
+
+    // Appearance group.
+    group_label("group.appearance", l.appearance_card.y);
+    p.fill_round_rect(l.appearance_card.x, l.appearance_card.y, l.appearance_card.w, l.appearance_card.h, 16.0, pal.group_bg);
+    p.stroke_round_rect(l.appearance_card.x, l.appearance_card.y, l.appearance_card.w, l.appearance_card.h, 16.0, pal.border, 1.0);
+    p.text(tr(lang, "set.appearance.name"), l.appearance_card.x + 12.0, l.appearance_card.y + 11.0, l.appearance_card.w - 24.0, 16.0, 11.5, pal.text, true, Align::Left, d_font);
+    p.text(tr(lang, "set.appearance.desc"), l.appearance_card.x + 12.0, l.appearance_card.y + 27.0, l.appearance_card.w - 24.0, 14.0, 9.8, pal.text2, false, Align::Left, font);
+    draw_segmented_pair(
+        p, pal, font,
+        l.theme_light, l.theme_dark,
+        tr(lang, "theme.light"), tr(lang, "theme.dark"),
+        app.config.appearance_mode == paw_cursor_core::AppearanceMode::Light,
+    );
+
+    // Language group.
+    group_label("group.language", l.language_card.y);
+    p.fill_round_rect(l.language_card.x, l.language_card.y, l.language_card.w, l.language_card.h, 16.0, pal.group_bg);
+    p.stroke_round_rect(l.language_card.x, l.language_card.y, l.language_card.w, l.language_card.h, 16.0, pal.border, 1.0);
+    p.text(tr(lang, "set.language.name"), l.language_card.x + 12.0, l.language_card.y + 11.0, l.language_card.w - 24.0, 16.0, 11.5, pal.text, true, Align::Left, d_font);
+    p.text(tr(lang, "set.language.desc"), l.language_card.x + 12.0, l.language_card.y + 27.0, l.language_card.w - 24.0, 14.0, 9.8, pal.text2, false, Align::Left, font);
+    draw_segmented_pair(
+        p, pal, font,
+        l.lang_zh, l.lang_en,
+        "中文", "English",
+        app.config.language == Language::Zh,
+    );
+
+    // Directory group.
+    group_label("group.directory", l.dir_card.y);
+    p.fill_round_rect(l.dir_card.x, l.dir_card.y, l.dir_card.w, l.dir_card.h, 16.0, pal.group_bg);
+    p.stroke_round_rect(l.dir_card.x, l.dir_card.y, l.dir_card.w, l.dir_card.h, 16.0, pal.border, 1.0);
+    p.text(tr(lang, "set.themeDir.name"), l.dir_card.x + 12.0, l.dir_card.y + 11.0, l.dir_card.w - 24.0, 16.0, 11.5, pal.text, true, Align::Left, d_font);
+    let path_text = app.themes_root.display().to_string();
+    p.text(&path_text, l.dir_card.x + 12.0, l.dir_card.y + 29.0, l.dir_card.w - 24.0, 14.0, 9.3, pal.text2, false, Align::Left, mono_font());
+    let b = l.open_dir;
+    p.fill_round_rect(b.x, b.y, b.w, b.h, 9.0, pal.card);
+    p.stroke_round_rect(b.x, b.y, b.w, b.h, 9.0, pal.border_strong, 1.0);
+    p.text(tr(lang, "themeDir.open"), b.x, b.y, b.w, b.h, 10.5, pal.text2, true, Align::Center, font);
+
+    // Update group.
+    group_label("group.update", l.update_card.y);
+    p.fill_round_rect(l.update_card.x, l.update_card.y, l.update_card.w, l.update_card.h, 16.0, pal.group_bg);
+    p.stroke_round_rect(l.update_card.x, l.update_card.y, l.update_card.w, l.update_card.h, 16.0, pal.border, 1.0);
+    p.line(l.update_card.x, l.update_card.y + 52.0, l.update_card.right(), l.update_card.y + 52.0, pal.divider, 1.0);
+    p.text(tr(lang, "set.channel.name"), l.update_card.x + 12.0, l.update_card.y + 11.0, l.update_card.w - 24.0, 16.0, 11.5, pal.text, true, Align::Left, d_font);
+    let channel_desc = match app.config.update_channel {
+        paw_cursor_core::UpdateChannel::Stable => tr(lang, "channel.stable.desc"),
+        paw_cursor_core::UpdateChannel::Beta => tr(lang, "channel.beta.desc"),
+    };
+    p.text(channel_desc, l.update_card.x + 12.0, l.update_card.y + 27.0, l.update_card.w - 120.0, 14.0, 9.8, pal.text2, false, Align::Left, font);
+    draw_segmented_pair(
+        p, pal, font,
+        l.channel_stable, l.channel_beta,
+        tr(lang, "channel.stable"), tr(lang, "channel.beta"),
+        app.config.update_channel == paw_cursor_core::UpdateChannel::Stable,
+    );
+
+    let (u_name, u_desc, u_btn, btn_disabled) = match &app.ui.update {
+        UpdateUi::Idle | UpdateUi::UpToDate => {
+            let name = if app.ui.update == UpdateUi::UpToDate {
+                tr(lang, "update.uptodate.name")
+            } else {
+                tr(lang, "update.check.name")
+            };
+            let btn = if app.ui.update == UpdateUi::UpToDate {
+                tr(lang, "update.uptodate.btn")
+            } else {
+                tr(lang, "update.check.btn")
+            };
+            let channel_name = match app.config.update_channel {
+                paw_cursor_core::UpdateChannel::Stable => tr(lang, "channel.stable"),
+                paw_cursor_core::UpdateChannel::Beta => tr(lang, "channel.beta"),
+            };
+            let desc = format!(
+                "{}{} · {}",
+                tr(lang, "update.current"),
+                crate::APP_VERSION,
+                channel_name
+            );
+            (name.to_string(), desc, btn.to_string(), false)
+        }
+        UpdateUi::Checking => (
+            tr(lang, "update.checking.name").to_string(),
+            tr(lang, "update.checking.desc").to_string(),
+            tr(lang, "update.checking.btn").to_string(),
+            true,
+        ),
+        UpdateUi::Available { version, .. } => (
+            format!("{} {}", tr(lang, "update.found.name"), version),
+            format!(
+                "{}{} · {}",
+                tr(lang, "update.current"),
+                crate::APP_VERSION,
+                version
+            ),
+            tr(lang, "update.found.btn").to_string(),
+            false,
+        ),
+        UpdateUi::Failed => (
+            tr(lang, "update.failed.name").to_string(),
+            tr(lang, "update.failed.desc").to_string(),
+            tr(lang, "update.failed.btn").to_string(),
+            false,
+        ),
+    };
+    let update_row_y = l.update_card.y + 52.0;
+    p.text(&u_name, l.update_card.x + 12.0, update_row_y + 11.0, l.update_card.w - 110.0, 16.0, 11.5, pal.text, true, Align::Left, d_font);
+    p.text(&u_desc, l.update_card.x + 12.0, update_row_y + 29.0, l.update_card.w - 110.0, 14.0, 9.8, pal.text2, false, Align::Left, font);
+    let cu = l.check_update;
+    let (btn_bg, btn_fg) = if btn_disabled {
+        (pal.soft, pal.text3)
+    } else {
+        (pal.primary_bg, pal.primary_fg)
+    };
+    p.fill_round_rect(cu.x, cu.y, cu.w, cu.h, 8.0, btn_bg);
+    p.text(&u_btn, cu.x, cu.y, cu.w, cu.h, 10.5, btn_fg, true, Align::Center, font);
+
+    // Feedback group.
+    group_label("group.feedback", l.feedback_card.y);
+    p.fill_round_rect(l.feedback_card.x, l.feedback_card.y, l.feedback_card.w, l.feedback_card.h, 16.0, pal.group_bg);
+    p.stroke_round_rect(l.feedback_card.x, l.feedback_card.y, l.feedback_card.w, l.feedback_card.h, 16.0, pal.border, 1.0);
+    p.text(tr(lang, "set.feedback.name"), l.feedback_card.x + 12.0, l.feedback_card.y + 11.0, l.feedback_card.w - 24.0, 16.0, 11.5, pal.text, true, Align::Left, d_font);
+    p.text("jasperxu3@gmail.com", l.feedback_card.x + 12.0, l.feedback_card.y + 29.0, l.feedback_card.w - 24.0, 14.0, 9.8, pal.text2, false, Align::Left, mono_font());
+    let e = l.email_feedback;
+    p.fill_round_rect(e.x, e.y, e.w, e.h, 8.0, pal.primary_bg);
+    p.text(tr(lang, "feedback.email.btn"), e.x, e.y, e.w, e.h, 10.5, pal.primary_fg, true, Align::Center, font);
+    let c = l.copy_email;
+    p.fill_round_rect(c.x, c.y, c.w, c.h, 8.0, pal.card);
+    p.stroke_round_rect(c.x, c.y, c.w, c.h, 8.0, pal.border_strong, 1.0);
+    p.text(tr(lang, "feedback.copy.btn"), c.x, c.y, c.w, c.h, 10.5, pal.text2, true, Align::Center, font);
+
+    // Brand signature at bottom.
+    let br = l.brand;
+    let logo_size = 48.0;
+    let logo_x = br.x + (br.w - logo_size) / 2.0;
+    p.draw_rgba(48, 48, APP_ICON_48, (logo_x, br.y + 8.0, logo_size, logo_size));
+    p.text("Paw Cursor", br.x, br.y + 60.0, br.w, 16.0, 10.5, pal.text2, true, Align::Center, d_font);
+    p.text("by Meowhile", br.x, br.y + 76.0, br.w, 14.0, 9.5, pal.text3, false, Align::Center, font);
+    p.text(crate::APP_VERSION, br.x, br.y + 91.0, br.w, 12.0, 9.0, pal.text3, false, Align::Center, mono_font());
+
+    p.reset_clip();
+
+    // Scrollbar.
+    if crate::ui::settings_max_scroll() > 0.0 {
+        p.fill_round_rect(
+            l.scrollbar_track.x,
+            l.scrollbar_track.y,
+            l.scrollbar_track.w,
+            l.scrollbar_track.h,
+            2.0,
+            if pal.is_dark { crate::palette::rgba(255, 255, 255, 0.06) } else { crate::palette::rgba(0, 0, 0, 0.04) },
+        );
+        p.fill_round_rect(
+            l.scrollbar_thumb.x,
+            l.scrollbar_thumb.y,
+            l.scrollbar_thumb.w,
+            l.scrollbar_thumb.h,
+            2.0,
+            pal.text3,
+        );
+    }
+}
+
+fn draw_setting_row(
+    p: &Painter,
+    pal: &Palette,
+    lang: Language,
+    font: &str,
+    row: Rect,
+    switch: &Rect,
+    name_key: &str,
+    desc_key: &str,
+    on: bool,
+) {
+    p.text(
+        tr(lang, name_key),
+        row.x + 12.0,
+        row.y + 9.0,
+        row.w - 60.0,
+        16.0,
+        11.5,
+        pal.text,
+        true,
+        Align::Left,
+        font,
+    );
+    p.text(
+        tr(lang, desc_key),
+        row.x + 12.0,
+        row.y + 27.0,
+        row.w - 60.0,
+        14.0,
+        9.8,
+        pal.text2,
+        false,
+        Align::Left,
+        font,
+    );
+    let sw = *switch;
+    p.fill_round_rect(sw.x, sw.y, sw.w, sw.h, sw.h / 2.0, if on { pal.green } else { pal.switch_off });
+    let knob_r = sw.h / 2.0 - 2.0;
+    let knob_x = if on { sw.right() - sw.h / 2.0 } else { sw.x + sw.h / 2.0 };
+    p.fill_circle(knob_x, sw.y + sw.h / 2.0, knob_r, pal.white);
+}
+
+fn draw_segmented_pair(
+    p: &Painter,
+    pal: &Palette,
+    font: &str,
+    left: Rect,
+    right: Rect,
+    left_label: &str,
+    right_label: &str,
+    left_active: bool,
+) {
+    // Outer container spans both halves plus 2 px padding.
+    let outer_x = left.x - 2.0;
+    let outer_y = left.y - 2.0;
+    let outer_w = right.right() - left.x + 4.0;
+    let outer_h = left.h + 4.0;
+    p.fill_round_rect(outer_x, outer_y, outer_w, outer_h, 11.0, pal.seg_bg);
+    p.stroke_round_rect(outer_x, outer_y, outer_w, outer_h, 11.0, pal.border, 1.0);
+    for (rect, label, active) in [
+        (left, left_label, left_active),
+        (right, right_label, !left_active),
+    ] {
+        if active {
+            p.fill_round_rect(rect.x, rect.y, rect.w, rect.h, 9.0, pal.seg_active);
+        }
+        p.text(
+            label,
+            rect.x,
+            rect.y,
+            rect.w,
+            rect.h,
+            10.5,
+            if active { pal.text } else { pal.text2 },
+            active,
+            Align::Center,
+            font,
+        );
+    }
+}
+
+fn draw_error_banner(app: &App, p: &Painter, pal: &Palette, lang: Language, font: &str) {
+    let Some(message) = app.ui.banner_error.as_deref() else {
+        return;
+    };
+    let (banner, close) = error_banner_layout();
+    p.fill_round_rect(banner.x, banner.y, banner.w, banner.h, 12.0, pal.danger_soft);
+    p.stroke_round_rect(banner.x, banner.y, banner.w, banner.h, 12.0, pal.danger_border, 1.0);
+    let text = format!("{}{}", tr(lang, "error.prefix"), message);
+    p.text(&text, banner.x + 10.0, banner.y, banner.w - 34.0, banner.h, 10.0, pal.danger, true, Align::Left, font);
+    p.text("×", close.x, close.y, close.w, close.h, 13.0, pal.danger, false, Align::Center, font);
+}
+
+fn draw_toast(app: &App, p: &Painter, pal: &Palette, _lang: Language, font: &str) {
+    let Some(message) = app.ui.toast.as_deref() else {
+        return;
+    };
+    let w = (Painter::text_width_estimate(message, 10.2) + 26.0).min(294.0);
+    let h = 28.0;
+    let x = (330.0 - w) / 2.0;
+    let y = 56.0 + crate::ui::BODY_HEIGHT - 14.0 - h - 6.0;
+    p.fill_round_rect(x, y, w, h, 14.0, pal.toast_bg);
+    p.text(message, x, y, w, h, 10.2, pal.toast_fg, true, Align::Center, font);
+}

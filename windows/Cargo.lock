@@ -82,6 +82,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "paw-cursor-app"
+version = "1.4.0"
+dependencies = [
+ "paw-cursor-core",
+ "serde_json",
+ "windows-sys",
+]
+
+[[package]]
 name = "paw-cursor-cli"
 version = "0.1.0"
 dependencies = [

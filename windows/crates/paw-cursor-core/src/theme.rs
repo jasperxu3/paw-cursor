@@ -404,6 +404,23 @@ impl Theme {
     pub fn arrow_preview_rgba(&self) -> Result<RgbaImage> {
         decode_png(&self.arrow_preview_png_bytes()?)
     }
+
+    /// PNG bytes for the six-state preview stage. Reuses the embedded static
+    /// `@5x` assets and the first embedded `wait-01@2x` frame; custom themes
+    /// resolve through the normal manifest fallback rules.
+    pub fn preview_png_bytes(&self, preview_state: &'static str) -> Result<Vec<u8>> {
+        let resolved = self.resolve_state(preview_state)?;
+        resolved
+            .frames
+            .first()
+            .map(|bytes| bytes.to_vec())
+            .ok_or_else(|| {
+                CoreError::new(format!(
+                    "theme `{}` preview state `{preview_state}` has no frames",
+                    self.id
+                ))
+            })
+    }
 }
 
 pub fn embedded_total_bytes() -> usize {

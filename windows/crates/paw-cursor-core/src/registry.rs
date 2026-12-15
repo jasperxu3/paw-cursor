@@ -401,6 +401,22 @@ pub fn apply_theme(
     registry: &mut dyn CursorRegistry,
     options: ApplyOptions,
 ) -> Result<ApplyOutcome> {
+    apply_theme_checked(theme, scale, root, registry, options, &|| true)
+}
+
+/// Apply a theme with an extra cancellation check (used by the tray app's
+/// `op_gen` serial executor). `is_current` is re-checked after exporting and
+/// immediately before writing the registry so a newer operation cancels stale
+/// registry mutations without leaving a bogus active backup behind.
+pub fn apply_theme_checked(
+    theme: &Theme,
+    scale: CursorScale,
+    root: &Path,
+    registry: &mut dyn CursorRegistry,
+    options: ApplyOptions,
+    is_current: &dyn Fn() -> bool,
+) -> Result<ApplyOutcome> {
+    let stale = || CoreError::new("cursor operation superseded");
     let gen_dir = create_generation_dir(root, options)?;
     let exported = match export_theme_to_dir(theme, scale, &gen_dir) {
         Ok(files) => files,
@@ -411,6 +427,11 @@ pub fn apply_theme(
     };
     let exported_files: Vec<String> = exported.into_iter().map(|file| file.name).collect();
 
+    if !is_current() {
+        let _ = fs::remove_dir_all(&gen_dir);
+        return Err(stale());
+    }
+
     let gen_dir_string = strip_verbatim_prefix_path(&gen_dir);
     let existing = match load_backup(root) {
         Ok(value) => value,
@@ -419,6 +440,7 @@ pub fn apply_theme(
             return Err(err);
         }
     };
+    let previous_backup = existing.clone();
     let backup = match existing {
         Some(mut previous) if previous.active => {
             if previous.slots.len() != SLOT_DEFS.len() {
@@ -453,9 +475,27 @@ pub fn apply_theme(
             }
         }
     };
+    if !is_current() {
+        let _ = fs::remove_dir_all(&gen_dir);
+        return Err(stale());
+    }
     if let Err(err) = save_backup(root, &backup) {
         let _ = fs::remove_dir_all(&gen_dir);
         return Err(err);
+    }
+    if !is_current() {
+        let _ = fs::remove_dir_all(&gen_dir);
+        match previous_backup {
+            Some(prev) => {
+                let _ = save_backup(root, &prev);
+            }
+            None => {
+                let mut inactive = backup;
+                inactive.active = false;
+                let _ = save_backup(root, &inactive);
+            }
+        }
+        return Err(stale());
     }
 
     for slot in SLOT_DEFS {
@@ -978,6 +1018,42 @@ mod tests {
         // Registry write failed, so the generated files are still present for
         // a retry/restore cycle.
         assert!(root.join("Active").is_dir());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn checked_apply_aborts_when_generation_becomes_stale() {
+        let root = temp_root("stale");
+        let mut reg = seeded_registry();
+        let snapshot = reg.clone();
+        // Stale before backup/registry writes: clean gen dir and leave backup inactive.
+        let err = apply_theme_checked(
+            &orange_theme(),
+            CursorScale::default(),
+            &root,
+            &mut reg,
+            ApplyOptions { now_ms: 1, pid: 1, seq: 1 },
+            &|| false,
+        );
+        assert!(err.is_err());
+        assert_eq!(reg.refresh_count, 0);
+        assert_eq!(reg.query_dword(CURSORS_SUBKEY, SCHEME_SOURCE_VALUE).unwrap(), Some(1));
+        let backup = load_backup(&root).unwrap();
+        assert!(backup.map(|b| !b.active).unwrap_or(true));
+        assert_eq!(fs::read_dir(active_dir(&root)).unwrap().count(), 0);
+
+        // Fresh apply still works with a live guard.
+        let outcome = apply_theme_checked(
+            &orange_theme(),
+            CursorScale::default(),
+            &root,
+            &mut reg,
+            ApplyOptions { now_ms: 2, pid: 1, seq: 2 },
+            &|| true,
+        )
+        .unwrap();
+        assert_eq!(outcome.theme_id, "orange");
+        let _ = snapshot;
         let _ = fs::remove_dir_all(root);
     }
 

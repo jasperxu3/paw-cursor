@@ -56,7 +56,7 @@ fn byte_dimension(canvas: u32) -> Result<u8> {
     Ok(if canvas == 256 { 0 } else { canvas as u8 })
 }
 
-fn build_dib(rendered: &crate::image::RenderedCanvas) -> Vec<u8> {
+pub(crate) fn build_dib(rendered: &crate::image::RenderedCanvas) -> Vec<u8> {
     let canvas = rendered.canvas;
     let stride = mask_row_stride(canvas);
     let mut out = Vec::with_capacity(

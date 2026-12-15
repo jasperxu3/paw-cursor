@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/paw-cursor-core",
     "crates/paw-cursor-cli",
+    "crates/paw-cursor-app",
 ]
 
 [profile.release]
