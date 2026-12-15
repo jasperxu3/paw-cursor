@@ -566,6 +566,23 @@ public final class WindowServer {
         return true
     }
 
+    /// Read-only detection used after a Mac restart: reports whether the
+    /// desktop's arrow slots currently resolve to the stock system cursor.
+    /// This never writes to WindowServer or the session backup.
+    public func desktopShowsSystemCursor() -> Bool {
+        var inspected = false
+        for name in names(for: .arrow) {
+            guard let observed = try? lookup(name) else { continue }
+            guard case .image(let current) = observed else { continue }
+            inspected = true
+            guard let signature = try? current.signature(),
+                  (try? matchesStock(signature, named: name)) == true else {
+                return false
+            }
+        }
+        return inspected
+    }
+
     private func kindLabel(for name: String) -> String {
         guard let kind = CursorSystemMapping.kind(
             for: name, arrowAliases: arrows, ibeamAliases: ibeams

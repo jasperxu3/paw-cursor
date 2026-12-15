@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 
 CONFIG="${CONFIG:-release}"
-SCRATCH="$ROOT/.run/mac-app/build"
+SCRATCH="${SCRATCH:-$ROOT/.run/mac-app/build}"
 DIST="$ROOT/build"
 APP="$DIST/PawCursor.app"
 ZIP="$DIST/PawCursor-mac.zip"
@@ -17,16 +17,28 @@ mkdir -p "$CLANG_MODULE_CACHE_PATH"
 
 swift build --disable-sandbox --package-path mac --scratch-path "$SCRATCH" -c "$CONFIG" --product paw-cursor-app
 swift build --disable-sandbox --package-path mac --scratch-path "$SCRATCH" -c "$CONFIG" --product paw-cursor
+swift build --disable-sandbox --package-path mac --scratch-path "$SCRATCH" -c "$CONFIG" --product paw-cursor-icon
 
 BIN="$SCRATCH/$CONFIG/paw-cursor-app"
 if [ ! -x "$BIN" ]; then
     echo "找不到构建产物：$BIN" >&2
     exit 1
 fi
+ICON_GEN="$SCRATCH/$CONFIG/paw-cursor-icon"
+if [ ! -x "$ICON_GEN" ]; then
+    echo "找不到图标生成器：$ICON_GEN" >&2
+    exit 1
+fi
 
 rm -rf "$APP" "$ZIP"
 mkdir -p "$APP/Contents/MacOS" "$THEMES_DIR"
 cp "$BIN" "$APP/Contents/MacOS/paw-cursor-app"
+
+ICON_TMP="$(mktemp -d "${TMPDIR:-/tmp}/PawCursorIcon.XXXXXX")"
+trap 'rm -rf "$ICON_TMP"' EXIT
+ICONSET_DIR="$ICON_TMP/AppIcon.iconset"
+"$ICON_GEN" "$ICONSET_DIR"
+iconutil -c icns "$ICONSET_DIR" -o "$APP/Contents/Resources/AppIcon.icns"
 
 THEME_COUNT=0
 for THEME in "${RECOMMENDED_THEMES[@]}"; do
@@ -53,9 +65,11 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleDevelopmentRegion</key>
     <string>zh_CN</string>
     <key>CFBundleDisplayName</key>
-    <string>猫爪鼠标</string>
+    <string>Paw Cursor</string>
     <key>CFBundleExecutable</key>
     <string>paw-cursor-app</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>org.pawcursor.app</string>
     <key>CFBundleInfoDictionaryVersion</key>
@@ -65,7 +79,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0</string>
+    <string>1.4.0</string>
     <key>CFBundleVersion</key>
     <string>1</string>
     <key>LSMinimumSystemVersion</key>
@@ -80,6 +94,7 @@ PLIST
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
 codesign --force --sign - "$APP" >/dev/null
+codesign --verify --deep --strict "$APP"
 ditto -c -k --keepParent "$APP" "$ZIP"
 
 SIZE="$(stat -f%z "$ZIP")"
