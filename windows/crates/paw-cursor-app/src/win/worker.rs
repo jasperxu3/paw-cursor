@@ -29,6 +29,7 @@ pub enum AppEvent {
         error: Option<String>,
     },
     RestoreDone {
+        ticket: u64,
         error: Option<String>,
     },
     AutostartDone {
@@ -159,11 +160,10 @@ pub fn spawn_worker(
                     }
                 }
                 WorkerCmd::Restore { ticket } => {
-                    // Restore is authoritative; ignore any older apply event that
-                    // was still queued. `ticket` is retained for tracing.
-                    let _ = ticket;
+                    // Restore is authoritative; the UI drops this event if a
+                    // newer op generation superseded `ticket` while queued.
                     let error = run_restore(&root, false);
-                    push_event(&events, hwnd, AppEvent::RestoreDone { error });
+                    push_event(&events, hwnd, AppEvent::RestoreDone { ticket, error });
                 }
                 WorkerCmd::SetAutostart { enable, exe_path } => {
                     let error = run_autostart(enable, &exe_path);

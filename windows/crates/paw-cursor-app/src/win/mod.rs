@@ -10,6 +10,7 @@ use crate::ui::{
     hover_hit, main_layout, pt_from_scale, pt_from_slider_x, scale_from_pt, settings_layout, Hit,
     Pressed, PreviewState, UiState, UpdateUi, View, WINDOW_HEIGHT, WINDOW_WIDTH,
 };
+use crate::op_events::{ApplyResult, PendingOps, RestoreResult};
 use gdi::{destroy_icon, hicon_from_rgba, init_gdiplus, render_tray_icon, shutdown_gdiplus, wide};
 use paw_cursor_core::windows_registry::WindowsCursorRegistry;
 use paw_cursor_core::{
@@ -17,6 +18,7 @@ use paw_cursor_core::{
     CursorScale, Language, ScaleDebouncer, SessionState, Theme, ThemeCatalog, UpdateChannel,
     UpdateDecision, RUN_SUBKEY, RUN_VALUE_NAME,
 };
+use std::cell::RefCell;
 use std::mem::{size_of, zeroed};
 use std::path::PathBuf;
 use std::ptr::null_mut;
@@ -47,7 +49,7 @@ const MENU_QUIT: usize = 1003;
 
 pub static APP_ICON_48: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app_icon_48.rgba"));
 static APP_ICON_32: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app_icon_32.rgba"));
-static APP_PTR: AtomicPtr<App> = AtomicPtr::new(null_mut());
+static APP_PTR: AtomicPtr<RefCell<App>> = AtomicPtr::new(null_mut());
 
 struct BackBuffer {
     hdc: HDC,
@@ -55,6 +57,12 @@ struct BackBuffer {
     old: HGDIOBJ,
     w: i32,
     h: i32,
+}
+
+enum MouseUpAction {
+    None,
+    ReleaseCapture,
+    Click(Hit),
 }
 
 impl Drop for BackBuffer {
@@ -111,8 +119,7 @@ pub struct App {
     pub tiles: Vec<Option<paw_cursor_core::PreviewImage>>,
     pub active_theme_name: String,
     backbuffer: Option<BackBuffer>,
-    pending_revert: Option<(u64, Config, SessionState)>,
-    pending_restore_prev: Option<(Config, SessionState)>,
+    pending_ops: PendingOps,
     update_inflight: bool,
     exiting: bool,
 }
@@ -159,8 +166,13 @@ fn run_key_state() -> Option<String> {
         .map(|value| value.value)
 }
 
-fn app_ptr() -> *mut App {
-    APP_PTR.load(Ordering::SeqCst)
+fn app_cell() -> Option<&'static RefCell<App>> {
+    let ptr = APP_PTR.load(Ordering::SeqCst);
+    if ptr.is_null() {
+        None
+    } else {
+        Some(unsafe { &*ptr })
+    }
 }
 
 fn load_app_icon(hinstance: HINSTANCE) -> (HICON, Option<HICON>) {
@@ -248,8 +260,7 @@ impl App {
             tiles: Vec::new(),
             active_theme_name: active_name,
             backbuffer: None,
-            pending_revert: None,
-            pending_restore_prev: None,
+            pending_ops: PendingOps::default(),
             update_inflight: false,
             exiting: false,
         }
@@ -283,78 +294,6 @@ impl App {
             // Non-modal: caller may also show this, but config failures are rare.
             eprintln!("PawCursor config save failed: {err}");
         }
-    }
-
-    fn add_tray(&mut self) {
-        if self.tray_added || self.host_hwnd.is_null() {
-            return;
-        }
-        if self.tray_icon.is_null() {
-            self.update_tray_icon();
-            if self.tray_icon.is_null() {
-                return;
-            }
-        }
-        let mut nid: NOTIFYICONDATAW = unsafe { zeroed() };
-        nid.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
-        nid.hWnd = self.host_hwnd;
-        nid.uID = TRAY_ID;
-        nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
-        nid.uCallbackMessage = WM_APP_TRAY;
-        nid.hIcon = self.tray_icon;
-        let tip: Vec<u16> = "Paw Cursor".encode_utf16().collect();
-        for (dst, src) in nid.szTip.iter_mut().zip(tip.iter()) {
-            *dst = *src;
-        }
-        let ok = unsafe { Shell_NotifyIconW(NIM_ADD, &nid) };
-        if ok != 0 {
-            self.tray_added = true;
-        }
-    }
-
-    fn update_tray_icon(&mut self) {
-        let sm = unsafe { GetSystemMetrics(SM_CXSMICON) };
-        let size = if sm >= 25 {
-            32
-        } else if sm >= 20 {
-            24
-        } else {
-            16
-        };
-        let dark_taskbar = !system_uses_light_theme();
-        let new_icon = render_tray_icon(self.session.active, size, dark_taskbar);
-        if new_icon.is_null() {
-            return;
-        }
-        let old_icon = self.tray_icon;
-        self.tray_icon = new_icon;
-        if self.tray_added {
-            let mut nid: NOTIFYICONDATAW = unsafe { zeroed() };
-            nid.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
-            nid.hWnd = self.host_hwnd;
-            nid.uID = TRAY_ID;
-            nid.uFlags = NIF_ICON;
-            nid.hIcon = self.tray_icon;
-            let ok = unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) };
-            if ok == 0 {
-                self.tray_added = false;
-                self.add_tray();
-            }
-        }
-        if !old_icon.is_null() && old_icon != self.tray_icon {
-            destroy_icon(old_icon);
-        }
-    }
-
-    fn re_add_tray(&mut self) {
-        self.tray_added = false;
-        if !self.tray_icon.is_null() {
-            let old = self.tray_icon;
-            self.tray_icon = null_mut();
-            destroy_icon(old);
-        }
-        self.update_tray_icon();
-        self.add_tray();
     }
 
     fn resolve_theme(&self, id: &str) -> Option<Theme> {
@@ -410,203 +349,11 @@ impl App {
         }
     }
 
-    fn position_and_show(&mut self) {
-        let mut icon_rect: RECT = unsafe { zeroed() };
-        let mut ident: NOTIFYICONIDENTIFIER = unsafe { zeroed() };
-        ident.cbSize = size_of::<NOTIFYICONIDENTIFIER>() as u32;
-        ident.hWnd = self.host_hwnd;
-        ident.uID = TRAY_ID;
-        let hr = unsafe { Shell_NotifyIconGetRect(&ident, &mut icon_rect) };
-        let mut cursor_pt = POINT { x: 0, y: 0 };
-        unsafe {
-            GetCursorPos(&mut cursor_pt);
-        }
-        let anchor = if hr == 0 && icon_rect.right > icon_rect.left {
-            POINT {
-                x: (icon_rect.left + icon_rect.right) / 2,
-                y: (icon_rect.top + icon_rect.bottom) / 2,
-            }
-        } else {
-            cursor_pt
-        };
-        let monitor = unsafe { MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST) };
-        let mut info: MONITORINFO = unsafe { zeroed() };
-        info.cbSize = size_of::<MONITORINFO>() as u32;
-        unsafe {
-            GetMonitorInfoW(monitor, &mut info);
-        }
-        let mut dpi_x = 96u32;
-        let mut dpi_y = 96u32;
-        let dpi_ok = unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) } == 0
-            && dpi_x >= 72;
-        if !dpi_ok {
-            dpi_x = unsafe { GetDpiForSystem() }.max(96);
-        }
-        self.scale = (dpi_x as f32 / 96.0).clamp(0.75, 3.0);
-        let w = (WINDOW_WIDTH * self.scale).round() as i32;
-        let h = (WINDOW_HEIGHT * self.scale).round() as i32;
-        let work = info.rcWork;
-        let mut x = if hr == 0 && icon_rect.right > icon_rect.left {
-            icon_rect.right - w
-        } else {
-            cursor_pt.x - w
-        };
-        let mut y = if hr == 0 && icon_rect.right > icon_rect.left {
-            icon_rect.top - h - 8
-        } else {
-            cursor_pt.y - h - 8
-        };
-        let min_x = work.left + 8;
-        let max_x = (work.right - w - 8).max(min_x);
-        let min_y = work.top + 8;
-        let max_y = (work.bottom - h - 8).max(min_y);
-        x = x.clamp(min_x, max_x);
-        y = y.clamp(min_y, max_y);
-        // Rounded window region (24 logical radius).
-        let radius = (48.0 * self.scale).round() as i32;
-        let region = unsafe { CreateRoundRectRgn(0, 0, w + 1, h + 1, radius.max(4), radius.max(4)) };
-        unsafe {
-            if !region.is_null() {
-                SetWindowRgn(self.panel_hwnd, region, 1);
-            }
-            SetWindowPos(
-                self.panel_hwnd,
-                HWND_TOPMOST,
-                x,
-                y,
-                w,
-                h,
-                SWP_NOACTIVATE,
-            );
-        }
-        let _ = self.data_root;
-    }
-
-    fn show_panel(&mut self) {
-        self.refresh_catalog();
-        self.sync_autostart_on_open();
-        self.refresh_preview();
-        self.ui.banner_error = None;
-        self.position_and_show();
-        unsafe {
-            ShowWindow(self.panel_hwnd, SW_SHOW);
-            SetForegroundWindow(self.panel_hwnd);
-        }
-        self.blur_guard_until = Some(Instant::now() + Duration::from_millis(200));
-        self.last_auto_hide_at = None;
-        self.update_tray_icon();
-        self.invalidate();
-    }
-
-    fn hide_panel(&mut self, auto: bool) {
-        if !self.panel_hwnd.is_null() {
-            unsafe {
-                ShowWindow(self.panel_hwnd, SW_HIDE);
-            }
-        }
-        if self.press.is_some() {
-            unsafe {
-                ReleaseCapture();
-            }
-        }
-        self.press = None;
-        self.down_hit = Hit::None;
-        self.ui.hide_system_caches();
-        self.ui.toast = None;
-        self.toast_until = None;
-        self.ui.banner_error = None;
-        self.backbuffer = None;
-        self.preview = None;
-        self.tiles.clear();
-        self.catalog = ThemeCatalog {
-            themes: Vec::new(),
-            failures: Vec::new(),
-        };
-        self.popper_hide_at = None;
-        if auto {
-            self.last_auto_hide_at = Some(Instant::now());
-        }
-    }
-
-    fn toggle_panel(&mut self) {
-        let visible = unsafe { IsWindowVisible(self.panel_hwnd) } != 0;
-        if visible {
-            self.hide_panel(false);
-            self.last_auto_hide_at = Some(Instant::now());
-        } else {
-            if let Some(at) = self.last_auto_hide_at {
-                if at.elapsed() < Duration::from_millis(200) {
-                    self.last_auto_hide_at = None;
-                    return;
-                }
-            }
-            self.show_panel();
-        }
-    }
-
-    fn on_panel_deactivated(&mut self) {
-        let visible = unsafe { IsWindowVisible(self.panel_hwnd) } != 0;
-        if !visible {
-            return;
-        }
-        let now = Instant::now();
-        if let Some(guard) = self.blur_guard_until {
-            if now < guard {
-                return;
-            }
-        }
-        self.hide_panel(true);
-    }
-
-    fn show_tray_menu(&mut self) {
-        let lang = self.config.language;
-        unsafe {
-            let menu = CreatePopupMenu();
-            if menu.is_null() {
-                return;
-            }
-            let open = wide(tr(lang, "ctx.open"));
-            AppendMenuW(menu, MF_STRING, MENU_OPEN, open.as_ptr());
-            let restore = wide(tr(lang, "ctx.restore"));
-            let flags = MF_STRING | if self.session.active { 0 } else { MF_GRAYED };
-            AppendMenuW(menu, flags, MENU_RESTORE, restore.as_ptr());
-            AppendMenuW(menu, MF_SEPARATOR, 0, null_mut());
-            let quit = wide(tr(lang, "ctx.quit"));
-            AppendMenuW(menu, MF_STRING, MENU_QUIT, quit.as_ptr());
-            let mut pt = POINT { x: 0, y: 0 };
-            GetCursorPos(&mut pt);
-            SetForegroundWindow(self.host_hwnd);
-            let cmd = TrackPopupMenu(
-                menu,
-                TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY | TPM_BOTTOMALIGN,
-                pt.x,
-                pt.y,
-                0,
-                self.host_hwnd,
-                null_mut(),
-            );
-            PostMessageW(self.host_hwnd, WM_NULL, 0, 0);
-            DestroyMenu(menu);
-            match cmd as usize {
-                MENU_OPEN => self.show_panel(),
-                MENU_RESTORE => {
-                    if self.session.active {
-                        self.restore_system();
-                    } else {
-                        self.set_toast(tr(lang, "toast.alreadySystem").to_string());
-                    }
-                }
-                MENU_QUIT => self.quit_app(),
-                _ => {}
-            }
-        }
-    }
-
     fn compute_hit(&self, x: f32, y: f32) -> Hit {
         hover_hit(self.ui.view, x, y, self.catalog.themes.len(), &self.ui)
     }
 
-    fn select_theme(&mut self, theme: Theme) {
+    fn select_theme_inner(&mut self, theme: Theme) -> bool {
         self.debouncer.cancel();
         let previous_config = self.config.clone();
         let previous_session = self.session.clone();
@@ -615,10 +362,11 @@ impl App {
         self.config.cursor_scale = scale;
         if let Err(err) = self.config.save(&self.config_path) {
             self.set_error(err.to_string());
-            return;
+            return false;
         }
         let ticket = self.op_gen.fetch_add(1, Ordering::SeqCst) + 1;
-        self.pending_revert = Some((ticket, previous_config, previous_session));
+        self.pending_ops
+            .begin_select(ticket, previous_config, previous_session);
         let effect = self.session.select_theme(&theme.id, scale);
         self.session.keep_cursor_on_quit = self.config.keep_cursor_on_quit;
         self.active_theme_name = theme.name.clone();
@@ -632,32 +380,32 @@ impl App {
             }
         }
         self.refresh_preview();
-        self.update_tray_icon();
         self.invalidate();
+        true
     }
 
-    fn restore_system(&mut self) {
+    fn restore_system_inner(&mut self) -> bool {
         self.debouncer.cancel();
         if !self.session.active {
             self.set_toast(tr(self.lang(), "toast.alreadySystem").to_string());
-            return;
+            return false;
         }
         let previous_config = self.config.clone();
         let previous_session = self.session.clone();
         let ticket = self.op_gen.fetch_add(1, Ordering::SeqCst) + 1;
-        self.pending_restore_prev = Some((previous_config, previous_session));
+        self.pending_ops
+            .begin_restore(ticket, previous_config, previous_session);
         self.session.restore_system();
         self.config.selected_theme_id = None;
         self.config.cursor_scale = scale_from_pt(self.scale_pt);
         self.save_config();
         self.active_theme_name.clear();
         self.preview = None;
-        self.pending_revert = None;
         if let Some(worker) = &self.worker {
             worker.send(WorkerCmd::Restore { ticket });
         }
-        self.update_tray_icon();
         self.invalidate();
+        true
     }
 
     fn apply_scale_now(&mut self) {
@@ -698,218 +446,6 @@ impl App {
         }
     }
 
-    fn open_url(&mut self, url: &str) {
-        let op = wide("open");
-        let target = wide(url);
-        let result = unsafe {
-            ShellExecuteW(
-                self.panel_hwnd,
-                op.as_ptr(),
-                target.as_ptr(),
-                null_mut(),
-                null_mut(),
-                SW_SHOWNORMAL,
-            )
-        };
-        if (result as isize) <= 32 {
-            self.set_error(format!("ShellExecuteW failed for {url}"));
-        }
-    }
-
-    fn open_themes_dir(&mut self) {
-        if let Err(err) = std::fs::create_dir_all(&self.themes_root) {
-            self.set_error(err.to_string());
-            return;
-        }
-        let path = strip_verbatim_prefix(&self.themes_root.to_string_lossy());
-        let op = wide("explore");
-        let target = wide(&path);
-        let result = unsafe {
-            ShellExecuteW(
-                self.panel_hwnd,
-                op.as_ptr(),
-                target.as_ptr(),
-                null_mut(),
-                null_mut(),
-                SW_SHOWNORMAL,
-            )
-        };
-        if (result as isize) <= 32 {
-            let op_open = wide("open");
-            let fallback = unsafe {
-                ShellExecuteW(
-                    self.panel_hwnd,
-                    op_open.as_ptr(),
-                    target.as_ptr(),
-                    null_mut(),
-                    null_mut(),
-                    SW_SHOWNORMAL,
-                )
-            };
-            if (fallback as isize) <= 32 {
-                self.set_error("failed to open themes folder".into());
-                return;
-            }
-        }
-        self.set_toast(tr(self.lang(), "toast.dirOpen").to_string());
-    }
-
-    fn open_email(&mut self) {
-        let url = "mailto:jasperxu3@gmail.com?subject=Paw%20Cursor%20Feedback";
-        self.open_url(url);
-        self.set_toast(tr(self.lang(), "toast.emailOpen").to_string());
-    }
-
-    fn copy_email(&mut self) {
-        let text: Vec<u16> = "jasperxu3@gmail.com"
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
-        let bytes = text.len() * 2;
-        const CF_UNICODETEXT: u32 = 13;
-        unsafe {
-            if OpenClipboard(self.panel_hwnd) == 0 {
-                self.set_error("OpenClipboard failed".into());
-                return;
-            }
-            EmptyClipboard();
-            let handle = GlobalAlloc(GMEM_MOVEABLE, bytes);
-            if !handle.is_null() {
-                let ptr = GlobalLock(handle);
-                if !ptr.is_null() {
-                    std::ptr::copy_nonoverlapping(text.as_ptr() as *const u8, ptr as *mut u8, bytes);
-                    GlobalUnlock(handle);
-                    SetClipboardData(CF_UNICODETEXT, handle);
-                }
-            }
-            CloseClipboard();
-        }
-        self.set_toast(tr(self.lang(), "toast.emailCopied").to_string());
-    }
-
-    fn trigger_update_action(&mut self) {
-        match self.ui.update.clone() {
-            UpdateUi::Available { url, .. } => {
-                self.open_url(&url);
-            }
-            _ if self.update_inflight => {}
-            _ => {
-                self.update_inflight = true;
-                self.ui.update = UpdateUi::Checking;
-                if !self.host_hwnd.is_null() {
-                    worker::spawn_update_check(
-                        self.host_hwnd as isize,
-                        self.events.clone(),
-                        self.config.update_channel,
-                    );
-                }
-                self.invalidate();
-            }
-        }
-    }
-
-    fn execute_click(&mut self, hit: Hit) {
-        let lang = self.lang();
-        match hit {
-            Hit::RestoreButton => {
-                if self.session.active {
-                    self.restore_system();
-                } else {
-                    self.set_toast(tr(lang, "toast.alreadySystem").to_string());
-                }
-            }
-            Hit::Pill(idx) => {
-                let state = PreviewState::from_index(idx);
-                let system = !self.session.active;
-                if self.ui.select_preview(state, system) {
-                    self.refresh_preview();
-                    self.invalidate();
-                }
-            }
-            Hit::Tile(idx) => {
-                if let Some(theme) = self.catalog.themes.get(idx).cloned() {
-                    self.select_theme(theme);
-                }
-            }
-            Hit::SizeReset => {
-                if self.scale_pt == 32 {
-                    self.set_toast(tr(lang, "toast.sizeAlready").to_string());
-                } else {
-                    self.scale_pt = 32;
-                    self.config.cursor_scale = 1.0;
-                    self.apply_scale_now();
-                    self.set_toast(tr(lang, "toast.sizeReset").to_string());
-                }
-            }
-            Hit::FooterQuit => self.quit_app(),
-            Hit::FooterUpdate => self.trigger_update_action(),
-            Hit::FooterSettings => {
-                self.ui.toggle_settings();
-                self.invalidate();
-            }
-            Hit::LaunchSwitch => {
-                let enable = !self.autostart;
-                self.autostart = enable;
-                let exe = current_exe_clean();
-                if let Some(worker) = &self.worker {
-                    worker.send(WorkerCmd::SetAutostart {
-                        enable,
-                        exe_path: exe,
-                    });
-                }
-                self.invalidate();
-            }
-            Hit::KeepSwitch => {
-                self.config.keep_cursor_on_quit = !self.config.keep_cursor_on_quit;
-                self.session.keep_cursor_on_quit = self.config.keep_cursor_on_quit;
-                self.save_config();
-                self.set_toast(tr(lang, "toast.keepSaved").to_string());
-            }
-            Hit::ThemeLight => {
-                self.config.appearance_mode = paw_cursor_core::AppearanceMode::Light;
-                self.save_config();
-                self.invalidate();
-            }
-            Hit::ThemeDark => {
-                self.config.appearance_mode = paw_cursor_core::AppearanceMode::Dark;
-                self.save_config();
-                self.invalidate();
-            }
-            Hit::LangZh => {
-                self.config.language = Language::Zh;
-                self.save_config();
-                self.invalidate();
-            }
-            Hit::LangEn => {
-                self.config.language = Language::En;
-                self.save_config();
-                self.invalidate();
-            }
-            Hit::OpenDir => self.open_themes_dir(),
-            Hit::ChannelStable => {
-                self.config.update_channel = UpdateChannel::Stable;
-                self.save_config();
-                self.ui.update = UpdateUi::Idle;
-                self.invalidate();
-            }
-            Hit::ChannelBeta => {
-                self.config.update_channel = UpdateChannel::Beta;
-                self.save_config();
-                self.ui.update = UpdateUi::Idle;
-                self.invalidate();
-            }
-            Hit::CheckUpdate => self.trigger_update_action(),
-            Hit::EmailFeedback => self.open_email(),
-            Hit::CopyEmail => self.copy_email(),
-            Hit::ErrorBannerClose => {
-                self.ui.banner_error = None;
-                self.invalidate();
-            }
-            Hit::SettingsScrollbar => {}
-            _ => {}
-        }
-    }
-
     fn on_mouse_move(&mut self, x: f32, y: f32) {
         self.last_mouse = (x, y);
         if self.ui.dragging_slider {
@@ -929,7 +465,7 @@ impl App {
         }
     }
 
-    fn on_mouse_down(&mut self, x: f32, y: f32) {
+    fn on_mouse_down(&mut self, x: f32, y: f32) -> bool {
         let hit = self.compute_hit(x, y);
         self.last_mouse = (x, y);
         if hit == Hit::Slider && self.ui.view == View::Main {
@@ -938,12 +474,9 @@ impl App {
             self.ui.dragging_slider = true;
             self.ui.popper_visible = true;
             self.popper_hide_at = None;
-            unsafe {
-                SetCapture(self.panel_hwnd);
-            }
             self.update_slider_from_x(x);
             self.invalidate();
-            return;
+            return true;
         }
         if self.ui.view == View::Settings && y >= 56.0 && y <= 56.0 + crate::ui::BODY_HEIGHT {
             let l = settings_layout(self.ui.settings_scroll);
@@ -951,41 +484,35 @@ impl App {
                 let t = ((y - l.scrollbar_track.y) / l.scrollbar_track.h.max(1.0)).clamp(0.0, 1.0);
                 self.ui.set_scroll(t * crate::ui::settings_max_scroll());
                 self.invalidate();
-                return;
+                return false;
             }
             if hit == Hit::None {
                 self.press = Some(Pressed::SettingsScroll);
                 self.down_hit = Hit::None;
                 self.scroll_drag_start_y = y;
                 self.scroll_drag_start_scroll = self.ui.settings_scroll;
-                unsafe {
-                    SetCapture(self.panel_hwnd);
-                }
-                return;
+                return true;
             }
         }
         self.press = Some(Pressed::Button);
         self.down_hit = hit;
+        false
     }
 
-    fn on_mouse_up(&mut self, x: f32, y: f32) {
+    fn on_mouse_up(&mut self, x: f32, y: f32) -> MouseUpAction {
         match self.press {
             Some(Pressed::Slider) => {
                 self.press = None;
                 self.down_hit = Hit::None;
                 self.ui.dragging_slider = false;
-                unsafe {
-                    ReleaseCapture();
-                }
                 self.popper_hide_at = Some(Instant::now() + Duration::from_millis(420));
                 self.invalidate();
+                MouseUpAction::ReleaseCapture
             }
             Some(Pressed::SettingsScroll) => {
                 self.press = None;
                 self.down_hit = Hit::None;
-                unsafe {
-                    ReleaseCapture();
-                }
+                MouseUpAction::ReleaseCapture
             }
             Some(Pressed::Button) => {
                 let hit = self.compute_hit(x, y);
@@ -993,10 +520,12 @@ impl App {
                 self.press = None;
                 self.down_hit = Hit::None;
                 if hit == down && hit != Hit::None {
-                    self.execute_click(hit);
+                    MouseUpAction::Click(hit)
+                } else {
+                    MouseUpAction::None
                 }
             }
-            _ => {}
+            _ => MouseUpAction::None,
         }
     }
 
@@ -1017,30 +546,6 @@ impl App {
                 }
             }
         }
-    }
-
-    fn on_dpi_changed(&mut self, dpi: u32) {
-        self.scale = (dpi.max(96) as f32 / 96.0).clamp(0.75, 3.0);
-        let w = (WINDOW_WIDTH * self.scale).round() as i32;
-        let h = (WINDOW_HEIGHT * self.scale).round() as i32;
-        let radius = (48.0 * self.scale).round() as i32;
-        let region = unsafe { CreateRoundRectRgn(0, 0, w + 1, h + 1, radius.max(4), radius.max(4)) };
-        unsafe {
-            if !region.is_null() {
-                SetWindowRgn(self.panel_hwnd, region, 1);
-            }
-            SetWindowPos(
-                self.panel_hwnd,
-                HWND_TOPMOST,
-                0,
-                0,
-                w,
-                h,
-                SWP_NOMOVE | SWP_NOACTIVATE,
-            );
-        }
-        self.backbuffer = None;
-        self.invalidate();
     }
 
     fn on_timer(&mut self) {
@@ -1082,157 +587,6 @@ impl App {
         }
         if repaint {
             self.invalidate();
-        }
-    }
-
-    fn drain_events(&mut self) {
-        let drained: Vec<AppEvent> = {
-            let mut queue = match self.events.lock() {
-                Ok(queue) => queue,
-                Err(_) => return,
-            };
-            queue.drain(..).collect()
-        };
-        for event in drained {
-            match event {
-                AppEvent::ApplyDone {
-                    ticket,
-                    theme_id,
-                    error,
-                    ..
-                } => {
-                    if let Some(message) = error {
-                        if let Some((pending_ticket, old_config, old_session)) = self.pending_revert.take() {
-                            if pending_ticket == ticket {
-                                self.config = old_config;
-                                self.session = old_session;
-                                self.scale_pt = pt_from_scale(self.config.cursor_scale);
-                                self.save_config();
-                                self.refresh_preview();
-                                self.update_tray_icon();
-                            }
-                        }
-                        self.set_error(message);
-                    } else {
-                        if let Some((pending_ticket, _, _)) = &self.pending_revert {
-                            if *pending_ticket == ticket {
-                                self.pending_revert = None;
-                            }
-                        }
-                        self.active_theme_name = self
-                            .catalog
-                            .find(&theme_id)
-                            .map(|theme| theme.name.clone())
-                            .unwrap_or_else(|| theme_id.clone());
-                        self.update_tray_icon();
-                    }
-                }
-                AppEvent::RestoreDone { error } => {
-                    if let Some(message) = error {
-                        if let Some((old_config, old_session)) = self.pending_restore_prev.take() {
-                            self.config = old_config;
-                            self.session = old_session;
-                            self.save_config();
-                            self.refresh_preview();
-                            self.update_tray_icon();
-                        }
-                        self.set_error(message);
-                    } else {
-                        self.pending_restore_prev = None;
-                        self.set_toast(tr(self.lang(), "toast.restored").to_string());
-                        self.update_tray_icon();
-                    }
-                }
-                AppEvent::AutostartDone { enable, error } => {
-                    if let Some(message) = error {
-                        self.autostart = !enable;
-                        self.set_error(format!("{}: {message}", tr(self.lang(), "toast.launchFailed")));
-                    } else {
-                        self.autostart = enable;
-                        self.invalidate();
-                    }
-                }
-                AppEvent::UpdateChecked { result } => {
-                    self.update_inflight = false;
-                    let lang = self.lang();
-                    match result {
-                        Ok(UpdateDecision::Available { version, url }) => {
-                            self.ui.update = UpdateUi::Available {
-                                version: version.clone(),
-                                url,
-                            };
-                            self.set_toast(format!("{} {}", tr(lang, "toast.newVersion"), version));
-                        }
-                        Ok(UpdateDecision::UpToDate) => {
-                            self.ui.update = UpdateUi::UpToDate;
-                            self.set_toast(tr(lang, "toast.latest").to_string());
-                        }
-                        Err(_) => {
-                            self.ui.update = UpdateUi::Failed;
-                            self.set_toast(tr(lang, "toast.updateFailed").to_string());
-                        }
-                    }
-                    self.invalidate();
-                }
-            }
-        }
-        self.invalidate();
-    }
-
-    fn quit_app(&mut self) {
-        if self.exiting {
-            return;
-        }
-        self.exiting = true;
-        let pending_value = self.debouncer.flush_now();
-        if let Some(value) = pending_value {
-            self.config.cursor_scale = value;
-        }
-        self.config.cursor_scale = scale_from_pt(self.scale_pt);
-        let plan = self.session.plan_quit(pending_value.is_some());
-        let (reply_tx, reply_rx) = mpsc::channel();
-        match plan {
-            paw_cursor_core::QuitPlan::KeepCursor {
-                flush_pending_scale,
-            } => {
-                self.save_config();
-                if flush_pending_scale {
-                    if let Some(id) = self.session.selected_theme_id.clone() {
-                        if let Some(theme) = self.resolve_theme(&id) {
-                            let ticket = self.op_gen.fetch_add(1, Ordering::SeqCst) + 1;
-                            if let Some(worker) = &self.worker {
-                                worker.send(WorkerCmd::Apply {
-                                    ticket,
-                                    theme: Box::new(theme),
-                                    scale: CursorScale::new_clamped(scale_from_pt(self.scale_pt)),
-                                });
-                            }
-                        }
-                    }
-                }
-                if let Some(worker) = &self.worker {
-                    worker.send(WorkerCmd::Shutdown {
-                        restore: false,
-                        reply: reply_tx,
-                    });
-                }
-                let _ = reply_rx.recv_timeout(Duration::from_secs(4));
-            }
-            paw_cursor_core::QuitPlan::RestoreAndClearSelection => {
-                self.op_gen.fetch_add(1, Ordering::SeqCst);
-                self.config.selected_theme_id = None;
-                self.save_config();
-                if let Some(worker) = &self.worker {
-                    worker.send(WorkerCmd::Shutdown {
-                        restore: true,
-                        reply: reply_tx,
-                    });
-                }
-                let _ = reply_rx.recv_timeout(Duration::from_secs(4));
-            }
-        }
-        unsafe {
-            PostQuitMessage(0);
         }
     }
 
@@ -1321,6 +675,832 @@ impl App {
     }
 }
 
+struct PanelPlacement {
+    panel_hwnd: HWND,
+    region: HRGN,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+}
+
+fn compute_placement(app: &mut App) -> PanelPlacement {
+    let mut icon_rect: RECT = unsafe { zeroed() };
+    let mut ident: NOTIFYICONIDENTIFIER = unsafe { zeroed() };
+    ident.cbSize = size_of::<NOTIFYICONIDENTIFIER>() as u32;
+    ident.hWnd = app.host_hwnd;
+    ident.uID = TRAY_ID;
+    let hr = unsafe { Shell_NotifyIconGetRect(&ident, &mut icon_rect) };
+    let mut cursor_pt = POINT { x: 0, y: 0 };
+    unsafe {
+        GetCursorPos(&mut cursor_pt);
+    }
+    let anchor = if hr == 0 && icon_rect.right > icon_rect.left {
+        POINT {
+            x: (icon_rect.left + icon_rect.right) / 2,
+            y: (icon_rect.top + icon_rect.bottom) / 2,
+        }
+    } else {
+        cursor_pt
+    };
+    let monitor = unsafe { MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST) };
+    let mut info: MONITORINFO = unsafe { zeroed() };
+    info.cbSize = size_of::<MONITORINFO>() as u32;
+    unsafe {
+        GetMonitorInfoW(monitor, &mut info);
+    }
+    let mut dpi_x = 96u32;
+    let mut dpi_y = 96u32;
+    let dpi_ok = unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) } == 0
+        && dpi_x >= 72;
+    if !dpi_ok {
+        dpi_x = unsafe { GetDpiForSystem() }.max(96);
+    }
+    app.scale = (dpi_x as f32 / 96.0).clamp(0.75, 3.0);
+    let w = (WINDOW_WIDTH * app.scale).round() as i32;
+    let h = (WINDOW_HEIGHT * app.scale).round() as i32;
+    let work = info.rcWork;
+    let mut x = if hr == 0 && icon_rect.right > icon_rect.left {
+        icon_rect.right - w
+    } else {
+        cursor_pt.x - w
+    };
+    let mut y = if hr == 0 && icon_rect.right > icon_rect.left {
+        icon_rect.top - h - 8
+    } else {
+        cursor_pt.y - h - 8
+    };
+    let min_x = work.left + 8;
+    let max_x = (work.right - w - 8).max(min_x);
+    let min_y = work.top + 8;
+    let max_y = (work.bottom - h - 8).max(min_y);
+    x = x.clamp(min_x, max_x);
+    y = y.clamp(min_y, max_y);
+    // Rounded window region (24 logical radius).
+    let radius = (48.0 * app.scale).round() as i32;
+    let region = unsafe { CreateRoundRectRgn(0, 0, w + 1, h + 1, radius.max(4), radius.max(4)) };
+    PanelPlacement {
+        panel_hwnd: app.panel_hwnd,
+        region,
+        x,
+        y,
+        w,
+        h,
+    }
+}
+
+fn apply_placement(placement: &PanelPlacement) {
+    unsafe {
+        if !placement.region.is_null() {
+            SetWindowRgn(placement.panel_hwnd, placement.region, 1);
+        }
+        if !placement.panel_hwnd.is_null() {
+            SetWindowPos(
+                placement.panel_hwnd,
+                HWND_TOPMOST,
+                placement.x,
+                placement.y,
+                placement.w,
+                placement.h,
+                SWP_NOACTIVATE,
+            );
+        }
+    }
+}
+
+fn update_tray_icon(cell: &RefCell<App>) {
+    let (size, dark_taskbar, active) = {
+        let app = cell.borrow();
+        let sm = unsafe { GetSystemMetrics(SM_CXSMICON) };
+        let size = if sm >= 25 {
+            32
+        } else if sm >= 20 {
+            24
+        } else {
+            16
+        };
+        (size, !system_uses_light_theme(), app.session.active)
+    };
+    let new_icon = render_tray_icon(active, size, dark_taskbar);
+    if new_icon.is_null() {
+        return;
+    }
+    let (host_hwnd, tray_added, old_icon) = {
+        let mut app = cell.borrow_mut();
+        let old = app.tray_icon;
+        app.tray_icon = new_icon;
+        (app.host_hwnd, app.tray_added, old)
+    };
+    if !old_icon.is_null() && old_icon != new_icon {
+        destroy_icon(old_icon);
+    }
+    if tray_added {
+        let mut nid: NOTIFYICONDATAW = unsafe { zeroed() };
+        nid.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
+        nid.hWnd = host_hwnd;
+        nid.uID = TRAY_ID;
+        nid.uFlags = NIF_ICON;
+        nid.hIcon = new_icon;
+        let ok = unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) };
+        if ok == 0 {
+            cell.borrow_mut().tray_added = false;
+            add_tray(cell);
+        }
+    }
+}
+
+fn add_tray(cell: &RefCell<App>) {
+    let need_icon = {
+        let app = cell.borrow();
+        !app.tray_added && !app.host_hwnd.is_null() && app.tray_icon.is_null()
+    };
+    if need_icon {
+        update_tray_icon(cell);
+    }
+    let (host_hwnd, icon) = {
+        let app = cell.borrow();
+        if app.tray_added || app.host_hwnd.is_null() || app.tray_icon.is_null() {
+            return;
+        }
+        (app.host_hwnd, app.tray_icon)
+    };
+    let mut nid: NOTIFYICONDATAW = unsafe { zeroed() };
+    nid.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
+    nid.hWnd = host_hwnd;
+    nid.uID = TRAY_ID;
+    nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    nid.uCallbackMessage = WM_APP_TRAY;
+    nid.hIcon = icon;
+    let tip: Vec<u16> = "Paw Cursor".encode_utf16().collect();
+    for (dst, src) in nid.szTip.iter_mut().zip(tip.iter()) {
+        *dst = *src;
+    }
+    let ok = unsafe { Shell_NotifyIconW(NIM_ADD, &nid) };
+    if ok != 0 {
+        cell.borrow_mut().tray_added = true;
+    }
+}
+
+fn re_add_tray(cell: &RefCell<App>) {
+    let old = {
+        let mut app = cell.borrow_mut();
+        app.tray_added = false;
+        let old = app.tray_icon;
+        app.tray_icon = null_mut();
+        old
+    };
+    if !old.is_null() {
+        destroy_icon(old);
+    }
+    update_tray_icon(cell);
+    add_tray(cell);
+}
+
+fn show_panel(cell: &RefCell<App>) {
+    let placement = {
+        let mut app = cell.borrow_mut();
+        app.refresh_catalog();
+        app.sync_autostart_on_open();
+        app.refresh_preview();
+        app.ui.banner_error = None;
+        compute_placement(&mut app)
+    };
+    apply_placement(&placement);
+    let panel_hwnd = placement.panel_hwnd;
+    unsafe {
+        ShowWindow(panel_hwnd, SW_SHOW);
+        SetForegroundWindow(panel_hwnd);
+    }
+    {
+        let mut app = cell.borrow_mut();
+        app.blur_guard_until = Some(Instant::now() + Duration::from_millis(200));
+        app.last_auto_hide_at = None;
+    }
+    update_tray_icon(cell);
+    cell.borrow().invalidate();
+}
+
+fn hide_panel(cell: &RefCell<App>, auto: bool) {
+    let (panel_hwnd, release_capture) = {
+        let mut app = cell.borrow_mut();
+        let hwnd = app.panel_hwnd;
+        let release = app.press.is_some();
+        app.press = None;
+        app.down_hit = Hit::None;
+        app.ui.hide_system_caches();
+        app.ui.toast = None;
+        app.toast_until = None;
+        app.ui.banner_error = None;
+        app.backbuffer = None;
+        app.preview = None;
+        app.tiles.clear();
+        app.catalog = ThemeCatalog {
+            themes: Vec::new(),
+            failures: Vec::new(),
+        };
+        app.popper_hide_at = None;
+        if auto {
+            app.last_auto_hide_at = Some(Instant::now());
+        }
+        (hwnd, release)
+    };
+    if !panel_hwnd.is_null() {
+        unsafe {
+            ShowWindow(panel_hwnd, SW_HIDE);
+        }
+    }
+    if release_capture {
+        unsafe {
+            ReleaseCapture();
+        }
+    }
+}
+
+fn toggle_panel(cell: &RefCell<App>) {
+    let panel_hwnd = cell.borrow().panel_hwnd;
+    let visible = unsafe { IsWindowVisible(panel_hwnd) } != 0;
+    if visible {
+        hide_panel(cell, false);
+        cell.borrow_mut().last_auto_hide_at = Some(Instant::now());
+    } else {
+        let recent = matches!(
+            cell.borrow().last_auto_hide_at,
+            Some(at) if at.elapsed() < Duration::from_millis(200)
+        );
+        if recent {
+            cell.borrow_mut().last_auto_hide_at = None;
+            return;
+        }
+        show_panel(cell);
+    }
+}
+
+fn on_panel_deactivated(cell: &RefCell<App>) {
+    let panel_hwnd = cell.borrow().panel_hwnd;
+    if panel_hwnd.is_null() {
+        return;
+    }
+    let visible = unsafe { IsWindowVisible(panel_hwnd) } != 0;
+    if !visible {
+        return;
+    }
+    let now = Instant::now();
+    let should_hide = {
+        let app = cell.borrow();
+        match app.blur_guard_until {
+            Some(guard) if now < guard => false,
+            _ => true,
+        }
+    };
+    if should_hide {
+        hide_panel(cell, true);
+    }
+}
+
+fn show_tray_menu(cell: &RefCell<App>, host_hwnd: HWND) {
+    let (lang, active) = {
+        let app = cell.borrow();
+        (app.config.language, app.session.active)
+    };
+    let menu = unsafe { CreatePopupMenu() };
+    if menu.is_null() {
+        return;
+    }
+    let open = wide(tr(lang, "ctx.open"));
+    let restore = wide(tr(lang, "ctx.restore"));
+    let quit = wide(tr(lang, "ctx.quit"));
+    let flags = MF_STRING | if active { 0 } else { MF_GRAYED };
+    let mut pt = POINT { x: 0, y: 0 };
+    let cmd = unsafe {
+        AppendMenuW(menu, MF_STRING, MENU_OPEN, open.as_ptr());
+        AppendMenuW(menu, flags, MENU_RESTORE, restore.as_ptr());
+        AppendMenuW(menu, MF_SEPARATOR, 0, null_mut());
+        AppendMenuW(menu, MF_STRING, MENU_QUIT, quit.as_ptr());
+        GetCursorPos(&mut pt);
+        SetForegroundWindow(host_hwnd);
+        let cmd = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY | TPM_BOTTOMALIGN,
+            pt.x,
+            pt.y,
+            0,
+            host_hwnd,
+            null_mut(),
+        );
+        PostMessageW(host_hwnd, WM_NULL, 0, 0);
+        DestroyMenu(menu);
+        cmd
+    };
+    match cmd as usize {
+        MENU_OPEN => show_panel(cell),
+        MENU_RESTORE => {
+            if cell.borrow().session.active {
+                restore_system(cell);
+            } else {
+                cell.borrow_mut()
+                    .set_toast(tr(lang, "toast.alreadySystem").to_string());
+            }
+        }
+        MENU_QUIT => quit_app(cell),
+        _ => {}
+    }
+}
+
+fn select_theme(cell: &RefCell<App>, theme: Theme) {
+    let changed = cell.borrow_mut().select_theme_inner(theme);
+    if changed {
+        update_tray_icon(cell);
+    }
+}
+
+fn restore_system(cell: &RefCell<App>) {
+    let changed = cell.borrow_mut().restore_system_inner();
+    if changed {
+        update_tray_icon(cell);
+    }
+}
+
+fn open_url(cell: &RefCell<App>, url: &str) {
+    let panel_hwnd = cell.borrow().panel_hwnd;
+    let op = wide("open");
+    let target = wide(url);
+    let result = unsafe {
+        ShellExecuteW(
+            panel_hwnd,
+            op.as_ptr(),
+            target.as_ptr(),
+            null_mut(),
+            null_mut(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if (result as isize) <= 32 {
+        cell.borrow_mut()
+            .set_error(format!("ShellExecuteW failed for {url}"));
+    }
+}
+
+fn open_themes_dir(cell: &RefCell<App>) {
+    let themes_root = cell.borrow().themes_root.clone();
+    if let Err(err) = std::fs::create_dir_all(&themes_root) {
+        cell.borrow_mut().set_error(err.to_string());
+        return;
+    }
+    let panel_hwnd = cell.borrow().panel_hwnd;
+    let path = strip_verbatim_prefix(&themes_root.to_string_lossy());
+    let op = wide("explore");
+    let target = wide(&path);
+    let result = unsafe {
+        ShellExecuteW(
+            panel_hwnd,
+            op.as_ptr(),
+            target.as_ptr(),
+            null_mut(),
+            null_mut(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if (result as isize) <= 32 {
+        let op_open = wide("open");
+        let fallback = unsafe {
+            ShellExecuteW(
+                panel_hwnd,
+                op_open.as_ptr(),
+                target.as_ptr(),
+                null_mut(),
+                null_mut(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if (fallback as isize) <= 32 {
+            cell.borrow_mut()
+                .set_error("failed to open themes folder".into());
+            return;
+        }
+    }
+    let lang = cell.borrow().config.language;
+    cell.borrow_mut()
+        .set_toast(tr(lang, "toast.dirOpen").to_string());
+}
+
+fn open_email(cell: &RefCell<App>) {
+    let url = "mailto:jasperxu3@gmail.com?subject=Paw%20Cursor%20Feedback";
+    open_url(cell, url);
+    let lang = cell.borrow().config.language;
+    cell.borrow_mut()
+        .set_toast(tr(lang, "toast.emailOpen").to_string());
+}
+
+fn copy_email(cell: &RefCell<App>) {
+    let text: Vec<u16> = "jasperxu3@gmail.com"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let bytes = text.len() * 2;
+    const CF_UNICODETEXT: u32 = 13;
+    let panel_hwnd = cell.borrow().panel_hwnd;
+    let mut open_failed = false;
+    unsafe {
+        if OpenClipboard(panel_hwnd) == 0 {
+            open_failed = true;
+        } else {
+            EmptyClipboard();
+            let handle = GlobalAlloc(GMEM_MOVEABLE, bytes);
+            if !handle.is_null() {
+                let ptr = GlobalLock(handle);
+                if !ptr.is_null() {
+                    std::ptr::copy_nonoverlapping(
+                        text.as_ptr() as *const u8,
+                        ptr as *mut u8,
+                        bytes,
+                    );
+                    GlobalUnlock(handle);
+                    SetClipboardData(CF_UNICODETEXT, handle);
+                }
+            }
+            CloseClipboard();
+        }
+    }
+    if open_failed {
+        cell.borrow_mut().set_error("OpenClipboard failed".into());
+        return;
+    }
+    let lang = cell.borrow().config.language;
+    cell.borrow_mut()
+        .set_toast(tr(lang, "toast.emailCopied").to_string());
+}
+
+enum UpdateAction {
+    Open(String),
+    Check,
+}
+
+fn trigger_update_action(cell: &RefCell<App>) {
+    let action = {
+        let app = cell.borrow();
+        match app.ui.update.clone() {
+            UpdateUi::Available { url, .. } => UpdateAction::Open(url),
+            _ if app.update_inflight => return,
+            _ => UpdateAction::Check,
+        }
+    };
+    match action {
+        UpdateAction::Open(url) => open_url(cell, &url),
+        UpdateAction::Check => {
+            let (host_hwnd, events, channel) = {
+                let mut app = cell.borrow_mut();
+                app.update_inflight = true;
+                app.ui.update = UpdateUi::Checking;
+                app.invalidate();
+                (app.host_hwnd, app.events.clone(), app.config.update_channel)
+            };
+            if !host_hwnd.is_null() {
+                worker::spawn_update_check(host_hwnd as isize, events, channel);
+            }
+        }
+    }
+}
+
+fn execute_click(cell: &RefCell<App>, hit: Hit) {
+    match hit {
+        Hit::RestoreButton => {
+            if cell.borrow().session.active {
+                restore_system(cell);
+            } else {
+                let lang = cell.borrow().config.language;
+                cell.borrow_mut()
+                    .set_toast(tr(lang, "toast.alreadySystem").to_string());
+            }
+        }
+        Hit::Pill(idx) => {
+            let mut app = cell.borrow_mut();
+            let state = PreviewState::from_index(idx);
+            let system = !app.session.active;
+            if app.ui.select_preview(state, system) {
+                app.refresh_preview();
+                app.invalidate();
+            }
+        }
+        Hit::Tile(idx) => {
+            let theme = cell.borrow().catalog.themes.get(idx).cloned();
+            if let Some(theme) = theme {
+                select_theme(cell, theme);
+            }
+        }
+        Hit::SizeReset => {
+            let mut app = cell.borrow_mut();
+            let lang = app.config.language;
+            if app.scale_pt == 32 {
+                app.set_toast(tr(lang, "toast.sizeAlready").to_string());
+            } else {
+                app.scale_pt = 32;
+                app.config.cursor_scale = 1.0;
+                app.apply_scale_now();
+                app.set_toast(tr(lang, "toast.sizeReset").to_string());
+            }
+        }
+        Hit::FooterQuit => quit_app(cell),
+        Hit::FooterUpdate => trigger_update_action(cell),
+        Hit::FooterSettings => {
+            let mut app = cell.borrow_mut();
+            app.ui.toggle_settings();
+            app.invalidate();
+        }
+        Hit::LaunchSwitch => {
+            let mut app = cell.borrow_mut();
+            let enable = !app.autostart;
+            app.autostart = enable;
+            let exe = current_exe_clean();
+            if let Some(worker) = &app.worker {
+                worker.send(WorkerCmd::SetAutostart {
+                    enable,
+                    exe_path: exe,
+                });
+            }
+            app.invalidate();
+        }
+        Hit::KeepSwitch => {
+            let mut app = cell.borrow_mut();
+            let lang = app.config.language;
+            app.config.keep_cursor_on_quit = !app.config.keep_cursor_on_quit;
+            app.session.keep_cursor_on_quit = app.config.keep_cursor_on_quit;
+            app.save_config();
+            app.set_toast(tr(lang, "toast.keepSaved").to_string());
+        }
+        Hit::ThemeLight => {
+            let mut app = cell.borrow_mut();
+            app.config.appearance_mode = paw_cursor_core::AppearanceMode::Light;
+            app.save_config();
+            app.invalidate();
+        }
+        Hit::ThemeDark => {
+            let mut app = cell.borrow_mut();
+            app.config.appearance_mode = paw_cursor_core::AppearanceMode::Dark;
+            app.save_config();
+            app.invalidate();
+        }
+        Hit::LangZh => {
+            let mut app = cell.borrow_mut();
+            app.config.language = Language::Zh;
+            app.save_config();
+            app.invalidate();
+        }
+        Hit::LangEn => {
+            let mut app = cell.borrow_mut();
+            app.config.language = Language::En;
+            app.save_config();
+            app.invalidate();
+        }
+        Hit::OpenDir => open_themes_dir(cell),
+        Hit::ChannelStable => {
+            let mut app = cell.borrow_mut();
+            app.config.update_channel = UpdateChannel::Stable;
+            app.save_config();
+            app.ui.update = UpdateUi::Idle;
+            app.invalidate();
+        }
+        Hit::ChannelBeta => {
+            let mut app = cell.borrow_mut();
+            app.config.update_channel = UpdateChannel::Beta;
+            app.save_config();
+            app.ui.update = UpdateUi::Idle;
+            app.invalidate();
+        }
+        Hit::CheckUpdate => trigger_update_action(cell),
+        Hit::EmailFeedback => open_email(cell),
+        Hit::CopyEmail => copy_email(cell),
+        Hit::ErrorBannerClose => {
+            let mut app = cell.borrow_mut();
+            app.ui.banner_error = None;
+            app.invalidate();
+        }
+        Hit::SettingsScrollbar => {}
+        _ => {}
+    }
+}
+
+fn on_dpi_changed(cell: &RefCell<App>, dpi: u32) {
+    let (panel_hwnd, region, w, h) = {
+        let mut app = cell.borrow_mut();
+        app.scale = (dpi.max(96) as f32 / 96.0).clamp(0.75, 3.0);
+        let w = (WINDOW_WIDTH * app.scale).round() as i32;
+        let h = (WINDOW_HEIGHT * app.scale).round() as i32;
+        let radius = (48.0 * app.scale).round() as i32;
+        let region =
+            unsafe { CreateRoundRectRgn(0, 0, w + 1, h + 1, radius.max(4), radius.max(4)) };
+        (app.panel_hwnd, region, w, h)
+    };
+    unsafe {
+        if !region.is_null() {
+            SetWindowRgn(panel_hwnd, region, 1);
+        }
+        if !panel_hwnd.is_null() {
+            SetWindowPos(
+                panel_hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                w,
+                h,
+                SWP_NOMOVE | SWP_NOACTIVATE,
+            );
+        }
+    }
+    let mut app = cell.borrow_mut();
+    app.backbuffer = None;
+    app.invalidate();
+}
+
+fn drain_events(cell: &RefCell<App>) {
+    let drained: Vec<AppEvent> = {
+        let events = cell.borrow().events.clone();
+        let mut queue = match events.lock() {
+            Ok(queue) => queue,
+            Err(_) => return,
+        };
+        queue.drain(..).collect()
+    };
+    for event in drained {
+        match event {
+            AppEvent::ApplyDone {
+                ticket,
+                theme_id,
+                error,
+                ..
+            } => {
+                let mut need_tray = false;
+                {
+                    let mut app = cell.borrow_mut();
+                    let current_gen = app.op_gen.load(Ordering::SeqCst);
+                    let failed = error.is_some();
+                    match app
+                        .pending_ops
+                        .apply_result(current_gen, ticket, !failed)
+                    {
+                        ApplyResult::Stale => continue,
+                        ApplyResult::Ok => {
+                            app.active_theme_name = app
+                                .catalog
+                                .find(&theme_id)
+                                .map(|theme| theme.name.clone())
+                                .unwrap_or_else(|| theme_id.clone());
+                            need_tray = true;
+                        }
+                        ApplyResult::Failed { reverted } => {
+                            if let Some((old_config, old_session)) = reverted {
+                                app.config = old_config;
+                                app.session = old_session;
+                                app.scale_pt = pt_from_scale(app.config.cursor_scale);
+                                app.save_config();
+                                app.refresh_preview();
+                                need_tray = true;
+                            }
+                            if let Some(message) = error {
+                                app.set_error(message);
+                            }
+                        }
+                    }
+                }
+                if need_tray {
+                    update_tray_icon(cell);
+                }
+            }
+            AppEvent::RestoreDone { ticket, error } => {
+                let mut need_tray = false;
+                {
+                    let mut app = cell.borrow_mut();
+                    let current_gen = app.op_gen.load(Ordering::SeqCst);
+                    let failed = error.is_some();
+                    match app
+                        .pending_ops
+                        .restore_result(current_gen, ticket, !failed)
+                    {
+                        RestoreResult::Stale => continue,
+                        RestoreResult::Ok => {
+                            let lang = app.config.language;
+                            app.set_toast(tr(lang, "toast.restored").to_string());
+                            need_tray = true;
+                        }
+                        RestoreResult::Failed { reverted } => {
+                            if let Some((old_config, old_session)) = reverted {
+                                app.config = old_config;
+                                app.session = old_session;
+                                app.scale_pt = pt_from_scale(app.config.cursor_scale);
+                                app.save_config();
+                                app.refresh_preview();
+                                need_tray = true;
+                            }
+                            if let Some(message) = error {
+                                app.set_error(message);
+                            }
+                        }
+                    }
+                }
+                if need_tray {
+                    update_tray_icon(cell);
+                }
+            }
+            AppEvent::AutostartDone { enable, error } => {
+                let mut app = cell.borrow_mut();
+                if let Some(message) = error {
+                    app.autostart = !enable;
+                    let lang = app.config.language;
+                    app.set_error(format!("{}: {message}", tr(lang, "toast.launchFailed")));
+                } else {
+                    app.autostart = enable;
+                    app.invalidate();
+                }
+            }
+            AppEvent::UpdateChecked { result } => {
+                let mut app = cell.borrow_mut();
+                app.update_inflight = false;
+                let lang = app.config.language;
+                match result {
+                    Ok(UpdateDecision::Available { version, url }) => {
+                        app.ui.update = UpdateUi::Available {
+                            version: version.clone(),
+                            url,
+                        };
+                        app.set_toast(format!("{} {}", tr(lang, "toast.newVersion"), version));
+                    }
+                    Ok(UpdateDecision::UpToDate) => {
+                        app.ui.update = UpdateUi::UpToDate;
+                        app.set_toast(tr(lang, "toast.latest").to_string());
+                    }
+                    Err(_) => {
+                        app.ui.update = UpdateUi::Failed;
+                        app.set_toast(tr(lang, "toast.updateFailed").to_string());
+                    }
+                }
+                app.invalidate();
+            }
+        }
+    }
+    cell.borrow().invalidate();
+}
+
+fn quit_app(cell: &RefCell<App>) {
+    let (reply_rx, timeout) = {
+        let mut app = cell.borrow_mut();
+        if app.exiting {
+            return;
+        }
+        app.exiting = true;
+        let pending_value = app.debouncer.flush_now();
+        if let Some(value) = pending_value {
+            app.config.cursor_scale = value;
+        }
+        app.config.cursor_scale = scale_from_pt(app.scale_pt);
+        let plan = app.session.plan_quit(pending_value.is_some());
+        let (reply_tx, reply_rx) = mpsc::channel();
+        let timeout = match plan {
+            paw_cursor_core::QuitPlan::KeepCursor {
+                flush_pending_scale,
+            } => {
+                app.save_config();
+                if flush_pending_scale {
+                    if let Some(id) = app.session.selected_theme_id.clone() {
+                        if let Some(theme) = app.resolve_theme(&id) {
+                            let ticket = app.op_gen.fetch_add(1, Ordering::SeqCst) + 1;
+                            if let Some(worker) = &app.worker {
+                                worker.send(WorkerCmd::Apply {
+                                    ticket,
+                                    theme: Box::new(theme),
+                                    scale: CursorScale::new_clamped(scale_from_pt(app.scale_pt)),
+                                });
+                            }
+                        }
+                    }
+                }
+                if let Some(worker) = &app.worker {
+                    worker.send(WorkerCmd::Shutdown {
+                        restore: false,
+                        reply: reply_tx,
+                    });
+                }
+                Duration::from_secs(4)
+            }
+            paw_cursor_core::QuitPlan::RestoreAndClearSelection => {
+                app.op_gen.fetch_add(1, Ordering::SeqCst);
+                app.config.selected_theme_id = None;
+                app.save_config();
+                if let Some(worker) = &app.worker {
+                    worker.send(WorkerCmd::Shutdown {
+                        restore: true,
+                        reply: reply_tx,
+                    });
+                }
+                Duration::from_secs(4)
+            }
+        };
+        (reply_rx, timeout)
+    };
+    let _ = reply_rx.recv_timeout(timeout);
+    unsafe {
+        PostQuitMessage(0);
+    }
+}
+
 fn signal_existing_instance() -> bool {
     let class = wide(WINDOW_CLASS_TRAY);
     for _ in 0..30 {
@@ -1347,35 +1527,42 @@ unsafe extern "system" fn host_wndproc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    let ptr = app_ptr();
-    if ptr.is_null() {
+    let Some(cell) = app_cell() else {
         return DefWindowProcW(hwnd, msg, wparam, lparam);
-    }
-    let app = &mut *ptr;
-    if msg != 0 && msg == app.taskbar_created_msg {
-        app.re_add_tray();
+    };
+    let taskbar_msg = {
+        let Ok(app) = cell.try_borrow_mut() else {
+            return DefWindowProcW(hwnd, msg, wparam, lparam);
+        };
+        app.taskbar_created_msg
+    };
+    if msg != 0 && msg == taskbar_msg {
+        re_add_tray(cell);
         return 0;
     }
     match msg {
         WM_APP_TRAY => {
             let event = (lparam & 0xFFFF) as u32;
             if event == WM_LBUTTONUP || event == WM_LBUTTONDBLCLK {
-                app.toggle_panel();
+                toggle_panel(cell);
             } else if event == WM_RBUTTONUP || event == WM_CONTEXTMENU {
-                app.show_tray_menu();
+                show_tray_menu(cell, hwnd);
             }
             0
         }
         WM_APP_SHOW => {
-            app.show_panel();
+            show_panel(cell);
             0
         }
         WM_APP_EVENT => {
-            app.drain_events();
+            drain_events(cell);
             0
         }
         WM_TIMER => {
             if wparam == TIMER_ID {
+                let Ok(mut app) = cell.try_borrow_mut() else {
+                    return DefWindowProcW(hwnd, msg, wparam, lparam);
+                };
                 app.on_timer();
             }
             0
@@ -1383,16 +1570,21 @@ unsafe extern "system" fn host_wndproc(
         WM_QUERYENDSESSION => 1,
         WM_ENDSESSION => {
             if wparam != 0 {
+                let Ok(mut app) = cell.try_borrow_mut() else {
+                    return DefWindowProcW(hwnd, msg, wparam, lparam);
+                };
                 app.handle_session_end();
             }
             0
         }
         WM_SETTINGCHANGE => {
-            app.update_tray_icon();
+            update_tray_icon(cell);
             0
         }
         WM_DESTROY => {
-            PostQuitMessage(0);
+            unsafe {
+                PostQuitMessage(0);
+            }
             0
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
@@ -1405,94 +1597,141 @@ unsafe extern "system" fn panel_wndproc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    let ptr = app_ptr();
-    if ptr.is_null() {
+    let Some(cell) = app_cell() else {
         return DefWindowProcW(hwnd, msg, wparam, lparam);
-    }
-    let app = &mut *ptr;
+    };
     match msg {
         WM_ERASEBKGND => 1,
         WM_PAINT => {
-            let mut ps: PAINTSTRUCT = zeroed();
-            let hdc = BeginPaint(hwnd, &mut ps);
-            let w = (WINDOW_WIDTH * app.scale).round() as i32;
-            let h = (WINDOW_HEIGHT * app.scale).round() as i32;
-            let need_new = match &app.backbuffer {
-                Some(bb) => bb.w != w || bb.h != h,
-                None => true,
-            };
-            if need_new {
-                app.backbuffer = None;
-                let mem_dc = CreateCompatibleDC(hdc);
-                if !mem_dc.is_null() {
-                    let bmp = CreateCompatibleBitmap(hdc, w, h);
-                    if !bmp.is_null() {
-                        let old = SelectObject(mem_dc, bmp);
-                        app.backbuffer = Some(BackBuffer {
-                            hdc: mem_dc,
-                            bmp,
-                            old,
-                            w,
-                            h,
-                        });
-                    } else {
-                        DeleteDC(mem_dc);
+            let mut ps: PAINTSTRUCT = unsafe { zeroed() };
+            let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
+            let painted = {
+                let Ok(mut app) = cell.try_borrow_mut() else {
+                    unsafe {
+                        EndPaint(hwnd, &ps);
+                    }
+                    return 0;
+                };
+                let w = (WINDOW_WIDTH * app.scale).round() as i32;
+                let h = (WINDOW_HEIGHT * app.scale).round() as i32;
+                let need_new = match &app.backbuffer {
+                    Some(bb) => bb.w != w || bb.h != h,
+                    None => true,
+                };
+                if need_new {
+                    app.backbuffer = None;
+                    let mem_dc = unsafe { CreateCompatibleDC(hdc) };
+                    if !mem_dc.is_null() {
+                        let bmp = unsafe { CreateCompatibleBitmap(hdc, w, h) };
+                        if !bmp.is_null() {
+                            let old = unsafe { SelectObject(mem_dc, bmp) };
+                            app.backbuffer = Some(BackBuffer {
+                                hdc: mem_dc,
+                                bmp,
+                                old,
+                                w,
+                                h,
+                            });
+                        } else {
+                            unsafe {
+                                DeleteDC(mem_dc);
+                            }
+                        }
                     }
                 }
+                if let Some(bb) = &app.backbuffer {
+                    render::render_panel(&app, bb.hdc, w, h);
+                    Some((bb.hdc, w, h))
+                } else {
+                    None
+                }
+            };
+            if let Some((bb_hdc, w, h)) = painted {
+                unsafe {
+                    BitBlt(hdc, 0, 0, w, h, bb_hdc, 0, 0, SRCCOPY);
+                }
             }
-            if let Some(bb) = &app.backbuffer {
-                render::render_panel(app, bb.hdc, w, h);
-                BitBlt(hdc, 0, 0, w, h, bb.hdc, 0, 0, SRCCOPY);
+            unsafe {
+                EndPaint(hwnd, &ps);
             }
-            EndPaint(hwnd, &ps);
             0
         }
         WM_ACTIVATE => {
             if (wparam & 0xFFFF) as u32 == WA_INACTIVE {
-                app.on_panel_deactivated();
+                on_panel_deactivated(cell);
             }
             0
         }
         WM_KEYDOWN => {
             if wparam as u32 == VK_ESCAPE as u32 {
-                app.hide_panel(false);
+                hide_panel(cell, false);
             }
             0
         }
         WM_MOUSEMOVE => {
+            let Ok(mut app) = cell.try_borrow_mut() else {
+                return DefWindowProcW(hwnd, msg, wparam, lparam);
+            };
             let x = (lparam & 0xFFFF) as i16 as f32 / app.scale;
             let y = ((lparam >> 16) & 0xFFFF) as i16 as f32 / app.scale;
             app.on_mouse_move(x, y);
             0
         }
         WM_LBUTTONDOWN => {
-            let x = (lparam & 0xFFFF) as i16 as f32 / app.scale;
-            let y = ((lparam >> 16) & 0xFFFF) as i16 as f32 / app.scale;
-            app.on_mouse_down(x, y);
+            let capture = {
+                let Ok(mut app) = cell.try_borrow_mut() else {
+                    return DefWindowProcW(hwnd, msg, wparam, lparam);
+                };
+                let x = (lparam & 0xFFFF) as i16 as f32 / app.scale;
+                let y = ((lparam >> 16) & 0xFFFF) as i16 as f32 / app.scale;
+                app.on_mouse_down(x, y)
+            };
+            if capture {
+                unsafe {
+                    SetCapture(hwnd);
+                }
+            }
             0
         }
         WM_LBUTTONUP => {
-            let x = (lparam & 0xFFFF) as i16 as f32 / app.scale;
-            let y = ((lparam >> 16) & 0xFFFF) as i16 as f32 / app.scale;
-            app.on_mouse_up(x, y);
+            let action = {
+                let Ok(mut app) = cell.try_borrow_mut() else {
+                    return DefWindowProcW(hwnd, msg, wparam, lparam);
+                };
+                let x = (lparam & 0xFFFF) as i16 as f32 / app.scale;
+                let y = ((lparam >> 16) & 0xFFFF) as i16 as f32 / app.scale;
+                app.on_mouse_up(x, y)
+            };
+            match action {
+                MouseUpAction::ReleaseCapture => unsafe {
+                    ReleaseCapture();
+                },
+                MouseUpAction::Click(hit) => execute_click(cell, hit),
+                MouseUpAction::None => {}
+            }
             0
         }
         WM_MOUSEWHEEL => {
+            let Ok(mut app) = cell.try_borrow_mut() else {
+                return DefWindowProcW(hwnd, msg, wparam, lparam);
+            };
             let delta = ((wparam >> 16) & 0xFFFF) as i16 as f32 / 120.0;
             app.on_mouse_wheel(delta);
             0
         }
         WM_DPICHANGED => {
             let dpi = ((wparam >> 16) & 0xFFFF) as u32;
-            app.on_dpi_changed(dpi);
+            on_dpi_changed(cell, dpi);
             0
         }
         WM_CLOSE => {
-            app.hide_panel(false);
+            hide_panel(cell, false);
             0
         }
         WM_DESTROY => {
-            PostQuitMessage(0);
+            unsafe {
+                PostQuitMessage(0);
+            }
             0
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
@@ -1620,28 +1859,30 @@ pub fn run() {
         return;
     }
 
-    let mut app = Box::new(App::new(
+    let taskbar_msg = unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) };
+    let mut app = App::new(
         hinstance,
         host_hwnd,
         panel_hwnd,
         mutex,
         gdiplus_token,
         app_icon_fallback,
-    ));
-    let taskbar_msg = unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) };
-    app.taskbar_created_msg = taskbar_msg;
-    let app_ptr = &mut *app as *mut App;
-    APP_PTR.store(app_ptr, Ordering::SeqCst);
-
-    let worker = worker::spawn_worker(
-        app.data_root.clone(),
-        host_hwnd as isize,
-        app.op_gen.clone(),
-        app.events.clone(),
     );
-    app.worker = Some(worker);
-    app.update_tray_icon();
-    app.add_tray();
+    app.taskbar_created_msg = taskbar_msg;
+    // Transfer ownership into the global RefCell cell exactly once; run()
+    // keeps no Box handle so cleanup reclaims it with a single Box::from_raw.
+    let app_ptr = Box::into_raw(Box::new(RefCell::new(app)));
+    APP_PTR.store(app_ptr, Ordering::SeqCst);
+    let cell = unsafe { &*app_ptr };
+
+    let (data_root, op_gen, events) = {
+        let app = cell.borrow();
+        (app.data_root.clone(), app.op_gen.clone(), app.events.clone())
+    };
+    let worker = worker::spawn_worker(data_root, host_hwnd as isize, op_gen, events);
+    cell.borrow_mut().worker = Some(worker);
+    update_tray_icon(cell);
+    add_tray(cell);
     unsafe {
         SetTimer(host_hwnd, TIMER_ID, 30, None);
     }
@@ -1661,7 +1902,8 @@ pub fn run() {
     // Reclaim and clean up.
     APP_PTR.store(null_mut(), Ordering::SeqCst);
     unsafe {
-        let mut boxed = Box::from_raw(app_ptr);
-        boxed.cleanup();
+        let cell = *Box::from_raw(app_ptr);
+        let mut owned = cell.into_inner();
+        owned.cleanup();
     }
 }

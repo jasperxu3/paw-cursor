@@ -415,7 +415,7 @@ impl Painter {
                 height as i32,
                 (width * 4) as i32,
                 PIXEL_FORMAT_32BPP_PARGB,
-                bgra.as_ptr(),
+                bgra.as_mut_ptr(),
                 &mut bitmap,
             )
         };
@@ -506,7 +506,7 @@ fn bgra_pixels_to_bgra_then_need_transparent(size: usize, buf: &[u8]) -> RgbaIma
 /// + soft green dot; system = hollow outline + 3 toe strokes, no dot.
 pub fn render_tray_icon(active: bool, size: i32, dark_taskbar: bool) -> HICON {
     let size = size.clamp(16, 32);
-    let buf = vec![0u8; (size * size * 4) as usize];
+    let mut buf = vec![0u8; (size * size * 4) as usize];
     let mut bitmap: *mut GpBitmap = null_mut();
     let status = unsafe {
         GdipCreateBitmapFromScan0(
@@ -514,7 +514,7 @@ pub fn render_tray_icon(active: bool, size: i32, dark_taskbar: bool) -> HICON {
             size,
             size * 4,
             PIXEL_FORMAT_32BPP_PARGB,
-            buf.as_ptr(),
+            buf.as_mut_ptr(),
             &mut bitmap,
         )
     };

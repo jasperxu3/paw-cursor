@@ -401,8 +401,10 @@ fn main() {
     let manifest_path = out_dir.join("PawCursor.exe.manifest");
     fs::write(&manifest_path, MANIFEST).expect("write manifest");
     let rc_path = out_dir.join("paw-cursor.rc");
-    let ico_for_rc = ico_path.to_string_lossy().replace('/', "\\");
-    let manifest_for_rc = manifest_path.to_string_lossy().replace('/', "\\");
+    // rc.exe interprets backslashes in quoted paths as escapes (\t, \r, \b),
+    // so always write forward-slash paths into the .rc script.
+    let ico_for_rc = ico_path.to_string_lossy().replace('\\', "/");
+    let manifest_for_rc = manifest_path.to_string_lossy().replace('\\', "/");
     let rc = format!(
         "1 ICON \"{ico_for_rc}\"\r\n1 24 \"{manifest_for_rc}\"\r\n"
     );
@@ -414,29 +416,28 @@ fn main() {
     let _ = wide;
     let _ = manifest_dir;
     if target_os == "windows" && cfg!(target_os = "windows") {
-        if let Some(rc_exe) = find_rc_exe() {
-            let res_path = out_dir.join("paw-cursor.res");
-            let status = Command::new(&rc_exe)
-                .arg("/nologo")
-                .arg("/fo")
-                .arg(&res_path)
-                .arg(&rc_path)
-                .status();
-            match status {
-                Ok(s) if s.success() && res_path.is_file() => {
-                    println!("cargo:rustc-link-arg-bin=PawCursor={}", res_path.display());
-                }
-                Ok(s) => {
-                    println!(
-                        "cargo:warning=rc.exe exited with {s}; icon/manifest resource not linked"
-                    );
-                }
-                Err(err) => {
-                    println!("cargo:warning=failed to run rc.exe: {err}");
-                }
+        let rc_exe = find_rc_exe().unwrap_or_else(|| {
+            panic!(
+                "rc.exe not found; cannot embed icon/PerMonitorV2 manifest into PawCursor.exe"
+            )
+        });
+        let res_path = out_dir.join("paw-cursor.res");
+        let status = Command::new(&rc_exe)
+            .arg("/nologo")
+            .arg("/fo")
+            .arg(&res_path)
+            .arg(&rc_path)
+            .status();
+        match status {
+            Ok(s) if s.success() && res_path.is_file() => {
+                println!("cargo:rustc-link-arg-bin=PawCursor={}", res_path.display());
             }
-        } else {
-            println!("cargo:warning=rc.exe not found; icon/manifest resource not linked");
+            Ok(s) => {
+                panic!("rc.exe failed with {s}; icon/manifest resource not linked");
+            }
+            Err(err) => {
+                panic!("failed to run rc.exe: {err}");
+            }
         }
     }
 }

@@ -1,6 +1,7 @@
 //! Cross-platform pure UI/layout logic for PawCursor.
 //! All Win32 + GDI+ code lives behind `cfg(windows)` in `src/win`.
 
+pub mod op_events;
 pub mod palette;
 pub mod ui;
 
