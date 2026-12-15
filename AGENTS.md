@@ -33,7 +33,25 @@
 - 校验已有出图结果：`tools/.venv/bin/python tools/build_assets.py --verify build/orange`
 - 出图脚本单测：`tools/.venv/bin/python -m unittest discover -s tools/tests -v`
 
+### Windows（Rust，macOS 本机也可跑单测与 Windows 目标交叉检查）
+
+```bash
+export PATH="$HOME/.cargo/bin:$PATH"
+export CARGO_TARGET_DIR="$PWD/.run/windows-core-cli/target"
+
+# 核心库全量单测（跨平台）
+cargo test --manifest-path windows/Cargo.toml -p paw-cursor-core
+# 全 workspace 单测（核心库 + CLI）
+cargo test --manifest-path windows/Cargo.toml --workspace
+# Windows 目标静态检查（验证 Win32 代码与 windows-sys features）
+cargo check --manifest-path windows/Cargo.toml --workspace --target x86_64-pc-windows-msvc
+# CLI 冒烟
+cargo run --manifest-path windows/Cargo.toml -p paw-cursor-cli -- validate art/orange
+cargo run --manifest-path windows/Cargo.toml -p paw-cursor-cli -- export orange --scale 0.75 --out .run/windows-core-cli/out-orange
+```
+
 命令行用法和真实桌面验收见 [Mac 打样说明](mac/README.md)。
+Windows 命令行用法、CI 与 Windows 10/11 真机验收清单见 [Windows 说明](windows/README.md)。
 出图格式、输出目录和校验项见 [出图脚本说明](tools/README.md)。
 
 **真实桌面**：替换系统鼠标会改变设计师正在用的整台电脑。执行方只在任务书允许时运行「换上」，运行后必须立刻「还原」；单元测试不能调用真的注册接口。

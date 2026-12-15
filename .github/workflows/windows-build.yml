@@ -1,0 +1,68 @@
+name: Windows Build
+
+on:
+  push:
+    branches:
+      - 'wip/**'
+      - dev
+      - main
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows-build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Run workspace tests
+        run: cargo test --manifest-path windows/Cargo.toml --workspace
+
+      - name: Build release CLI
+        run: cargo build --manifest-path windows/Cargo.toml --release -p paw-cursor-cli
+
+      - name: Validate placeholder and export all eight built-in skins
+        run: |
+          $exe = "windows\target\release\paw-cursor-cli.exe"
+          $outRoot = ".run\ci-export"
+
+          & $exe validate art/placeholder
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $skins = @(
+            "orange",
+            "black",
+            "calico",
+            "tuxedo",
+            "blue-white",
+            "white",
+            "silver-tabby",
+            "siamese"
+          )
+          $scales = @("0.5", "0.75", "1.0")
+
+          foreach ($skin in $skins) {
+            & $exe validate "art/$skin"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            foreach ($scale in $scales) {
+              $out = "$outRoot\$skin-$scale"
+              & $exe export $skin '--scale' $scale '--out' $out
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          }
+
+      - name: Upload CLI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: paw-cursor-cli-windows-x64
+          path: windows/target/release/paw-cursor-cli.exe
+          if-no-files-found: error
