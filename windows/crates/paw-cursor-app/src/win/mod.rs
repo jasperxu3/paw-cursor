@@ -682,13 +682,14 @@ struct PanelPlacement {
     y: i32,
     w: i32,
     h: i32,
+    scale: f32,
 }
 
-fn compute_placement(app: &mut App) -> PanelPlacement {
+fn compute_placement(host_hwnd: HWND, panel_hwnd: HWND) -> PanelPlacement {
     let mut icon_rect: RECT = unsafe { zeroed() };
     let mut ident: NOTIFYICONIDENTIFIER = unsafe { zeroed() };
     ident.cbSize = size_of::<NOTIFYICONIDENTIFIER>() as u32;
-    ident.hWnd = app.host_hwnd;
+    ident.hWnd = host_hwnd;
     ident.uID = TRAY_ID;
     let hr = unsafe { Shell_NotifyIconGetRect(&ident, &mut icon_rect) };
     let mut cursor_pt = POINT { x: 0, y: 0 };
@@ -716,9 +717,9 @@ fn compute_placement(app: &mut App) -> PanelPlacement {
     if !dpi_ok {
         dpi_x = unsafe { GetDpiForSystem() }.max(96);
     }
-    app.scale = (dpi_x as f32 / 96.0).clamp(0.75, 3.0);
-    let w = (WINDOW_WIDTH * app.scale).round() as i32;
-    let h = (WINDOW_HEIGHT * app.scale).round() as i32;
+    let scale = (dpi_x as f32 / 96.0).clamp(0.75, 3.0);
+    let w = (WINDOW_WIDTH * scale).round() as i32;
+    let h = (WINDOW_HEIGHT * scale).round() as i32;
     let work = info.rcWork;
     let mut x = if hr == 0 && icon_rect.right > icon_rect.left {
         icon_rect.right - w
@@ -737,15 +738,16 @@ fn compute_placement(app: &mut App) -> PanelPlacement {
     x = x.clamp(min_x, max_x);
     y = y.clamp(min_y, max_y);
     // Rounded window region (24 logical radius).
-    let radius = (48.0 * app.scale).round() as i32;
+    let radius = (48.0 * scale).round() as i32;
     let region = unsafe { CreateRoundRectRgn(0, 0, w + 1, h + 1, radius.max(4), radius.max(4)) };
     PanelPlacement {
-        panel_hwnd: app.panel_hwnd,
+        panel_hwnd,
         region,
         x,
         y,
         w,
         h,
+        scale,
     }
 }
 
@@ -857,13 +859,18 @@ fn re_add_tray(cell: &RefCell<App>) {
 }
 
 fn show_panel(cell: &RefCell<App>) {
-    let placement = {
+    let (host_hwnd, panel_hwnd) = {
         let mut app = cell.borrow_mut();
         app.refresh_catalog();
         app.sync_autostart_on_open();
         app.refresh_preview();
         app.ui.banner_error = None;
-        compute_placement(&mut app)
+        (app.host_hwnd, app.panel_hwnd)
+    };
+    let placement = compute_placement(host_hwnd, panel_hwnd);
+    {
+        let mut app = cell.borrow_mut();
+        app.scale = placement.scale;
     };
     apply_placement(&placement);
     let panel_hwnd = placement.panel_hwnd;
@@ -1600,6 +1607,9 @@ unsafe extern "system" fn panel_wndproc(
     let Some(cell) = app_cell() else {
         return DefWindowProcW(hwnd, msg, wparam, lparam);
     };
+    if cell.try_borrow_mut().is_err() {
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    }
     match msg {
         WM_ERASEBKGND => 1,
         WM_PAINT => {
