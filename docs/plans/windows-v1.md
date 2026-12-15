@@ -1,4 +1,4 @@
-状态：已确认（2026-12-15）。任务：[Linear YOU-167](https://linear.app/jasperxu3/issue/YOU-167/deepseek-windows-托盘猫爪小应用)（里程碑 ④ Windows 版）。
+状态：已确认（2026-12-15，UI 规格以 [UI 与交互定稿规范](ui-redesign-v1.md) 为准）。任务：[Linear YOU-167](https://linear.app/jasperxu3/issue/YOU-167/deepseek-windows-托盘猫爪小应用)（里程碑 ④ Windows 版）。
 
 # Windows 版方案：托盘猫爪小应用（PawCursor for Windows）
 

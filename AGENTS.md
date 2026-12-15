@@ -76,6 +76,7 @@ Windows 命令行用法、CI 与 Windows 10/11 真机验收清单见 [Windows �
 |---|---|
 | `docs/plans/v1.md` | 第一版范围、阶段和取舍 |
 | `docs/plans/windows-v1.md` | Windows 版方案（Rust 原生 Win32、双切片交付） |
+| `docs/plans/ui-redesign-v1.md` | Mac/Windows 共用 UI、状态栏猫爪图标与交互逻辑定稿规范 |
 | `docs/decisions/` | 已拍板的技术决定，一个决定一个文件 |
 
 同一类规则只写在一份文档里，其他地方只放链接。改了代码导致文档过期，要同一次一起改。
