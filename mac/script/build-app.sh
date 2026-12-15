@@ -9,16 +9,11 @@ SCRATCH="$ROOT/.run/mac-app/build"
 DIST="$ROOT/build"
 APP="$DIST/PawCursor.app"
 ZIP="$DIST/PawCursor-mac.zip"
-THEME_SOURCE="$ROOT/art/orange"
-THEME_DEST="$APP/Contents/Resources/Themes/橘猫爪.cape"
+THEMES_DIR="$APP/Contents/Resources/Themes"
+RECOMMENDED_THEMES=(orange black calico tuxedo blue-white white silver-tabby siamese)
 
 export CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-$ROOT/.run/mac-app/module-cache}"
 mkdir -p "$CLANG_MODULE_CACHE_PATH"
-
-if [ ! -f "$THEME_SOURCE/paw.json" ]; then
-    echo "缺少内置猫爪主题：$THEME_SOURCE/paw.json" >&2
-    exit 1
-fi
 
 swift build --disable-sandbox --package-path mac --scratch-path "$SCRATCH" -c "$CONFIG" --product paw-cursor-app
 swift build --disable-sandbox --package-path mac --scratch-path "$SCRATCH" -c "$CONFIG" --product paw-cursor
@@ -30,10 +25,25 @@ if [ ! -x "$BIN" ]; then
 fi
 
 rm -rf "$APP" "$ZIP"
-mkdir -p "$APP/Contents/MacOS" "$THEME_DEST"
+mkdir -p "$APP/Contents/MacOS" "$THEMES_DIR"
 cp "$BIN" "$APP/Contents/MacOS/paw-cursor-app"
-cp "$THEME_SOURCE/paw.json" "$THEME_DEST/paw.json"
-find "$THEME_SOURCE" -maxdepth 1 -type f -name '*.png' -exec cp {} "$THEME_DEST/" \;
+
+THEME_COUNT=0
+for THEME in "${RECOMMENDED_THEMES[@]}"; do
+    THEME_SOURCE="$ROOT/art/$THEME"
+    if [ ! -f "$THEME_SOURCE/paw.json" ]; then
+        continue
+    fi
+    THEME_DEST="$THEMES_DIR/$THEME.cape"
+    mkdir -p "$THEME_DEST"
+    cp "$THEME_SOURCE/paw.json" "$THEME_DEST/paw.json"
+    find "$THEME_SOURCE" -maxdepth 1 -type f -name '*.png' -exec cp {} "$THEME_DEST/" \;
+    THEME_COUNT=$((THEME_COUNT + 1))
+done
+if [ "$THEME_COUNT" -eq 0 ]; then
+    echo "没有可打入的内置猫爪主题（art/<花色>/paw.json）" >&2
+    exit 1
+fi
 
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -73,12 +83,12 @@ codesign --force --sign - "$APP" >/dev/null
 ditto -c -k --keepParent "$APP" "$ZIP"
 
 SIZE="$(stat -f%z "$ZIP")"
-LIMIT=$((3 * 1024 * 1024))
+LIMIT=$((12 * 1024 * 1024))
 if [ "$SIZE" -gt "$LIMIT" ]; then
-    echo "压缩包超过 3 MB：$SIZE 字节" >&2
+    echo "压缩包超过 12 MB：$SIZE 字节" >&2
     exit 1
 fi
 
 MB_WHOLE=$((SIZE / 1048576))
 MB_FRAC=$(((SIZE % 1048576) * 100 / 1048576))
-printf '应用：%s\n压缩包：%s（%d.%02d MB）\n' "$APP" "$ZIP" "$MB_WHOLE" "$MB_FRAC"
+printf '应用：%s\n内置主题：%d 套\n压缩包：%s（%d.%02d MB）\n' "$APP" "$THEME_COUNT" "$ZIP" "$MB_WHOLE" "$MB_FRAC"

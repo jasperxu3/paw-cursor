@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <circle id="selection-ring" cx="16.5" cy="16.5" r="9.0" fill="none" stroke="#CFD4DC" stroke-width="1.95" opacity="0.78"/>
+  <g id="halo" opacity="0.58">
+    <line x1="3.5" y1="16.5" x2="29.5" y2="16.5" stroke="#F2F4F7" stroke-width="1.78" stroke-linecap="round"/>
+    <line x1="16.5" y1="3.5" x2="16.5" y2="29.5" stroke="#F2F4F7" stroke-width="1.78" stroke-linecap="round"/>
+    <path d="M 14.20 17.55 C 14.00 15.95, 15.40 15.00, 16.50 15.00 C 17.60 15.00, 19.00 15.95, 18.80 17.55 C 18.60 18.60, 17.35 18.75, 16.50 18.45 C 15.65 18.75, 14.40 18.60, 14.20 17.55 Z" fill="#F2F4F7" stroke="#F2F4F7" stroke-width="1.38" stroke-linejoin="round"/>
+    <ellipse cx="13.30" cy="15.15" rx="1.18" ry="1.38" transform="rotate(-24 13.30 15.15)" fill="#F2F4F7"/>
+    <ellipse cx="15.30" cy="13.35" rx="1.21" ry="1.42" transform="rotate(-8 15.30 13.35)" fill="#F2F4F7"/>
+    <ellipse cx="17.70" cy="13.35" rx="1.21" ry="1.42" transform="rotate(8 17.70 13.35)" fill="#F2F4F7"/>
+    <ellipse cx="19.70" cy="15.15" rx="1.18" ry="1.38" transform="rotate(24 19.70 15.15)" fill="#F2F4F7"/>
+  </g>
+  <g id="arms" stroke="#444A54" stroke-width="1.24" stroke-linecap="round">
+    <line x1="3.5" y1="16.5" x2="11.7" y2="16.5"/>
+    <line x1="21.3" y1="16.5" x2="29.5" y2="16.5"/>
+    <line x1="16.5" y1="3.5" x2="16.5" y2="11.2"/>
+    <line x1="16.5" y1="20.6" x2="16.5" y2="29.5"/>
+  </g>
+  <g id="center-paw">
+    <path d="M 14.20 17.55 C 14.00 15.95, 15.40 15.00, 16.50 15.00 C 17.60 15.00, 19.00 15.95, 18.80 17.55 C 18.60 18.60, 17.35 18.75, 16.50 18.45 C 15.65 18.75, 14.40 18.60, 14.20 17.55 Z" fill="#CFD5DC" stroke="#444A54" stroke-width="0.90" stroke-linejoin="round"/>
+    <ellipse cx="13.30" cy="15.15" rx="0.82" ry="1.02" transform="rotate(-24 13.30 15.15)" fill="#E8ECF0" stroke="#444A54" stroke-width="0.78"/>
+    <ellipse cx="15.30" cy="13.35" rx="0.85" ry="1.06" transform="rotate(-8 15.30 13.35)" fill="#E8ECF0" stroke="#444A54" stroke-width="0.78"/>
+    <ellipse cx="17.70" cy="13.35" rx="0.85" ry="1.06" transform="rotate(8 17.70 13.35)" fill="#E8ECF0" stroke="#444A54" stroke-width="0.78"/>
+    <ellipse cx="19.70" cy="15.15" rx="0.82" ry="1.02" transform="rotate(24 19.70 15.15)" fill="#E8ECF0" stroke="#444A54" stroke-width="0.78"/>
+  </g>
+</svg>

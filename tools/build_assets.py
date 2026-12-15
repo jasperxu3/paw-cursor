@@ -41,6 +41,7 @@ SCALES = (1, 2, 5, 10)
 POINT_SIZE = 32
 MAX_FRAMES = 24
 MAX_TOTAL_BYTES = 1024 * 1024  # 1 MiB
+MAX_PLATFORM_BYTES = 1024 * 1024  # 1 MiB per platform output (Mac or Windows)
 WINDOWS_SIZES = (32, 64)
 
 CURSOR_STATES = (
@@ -56,6 +57,16 @@ CURSOR_STATES = (
     "resize-nesw",
     "not-allowed",
     "crosshair",
+    "copy",
+    "make-alias",
+    "context-menu",
+    "help",
+    "zoom-in",
+    "zoom-out",
+    "text-vertical",
+    "screenshot-selection",
+    "screenshot-window",
+    "poof",
 )
 
 # macOS cursor identifiers used in Mousecape's .cape format.
@@ -63,18 +74,67 @@ CURSOR_STATES = (
 # (content/common/cursors/webcursor_mac.mm, BSD-style license) and the
 # standard identifiers shown by CGSCursorNameForSystemCursor.
 MAC_CAPE_IDS: Dict[str, Tuple[str, ...]] = {
-    "arrow": ("com.apple.coregraphics.Arrow",),
+    "arrow": (
+        "com.apple.coregraphics.Arrow",
+        "com.apple.cursor.0",
+        "com.apple.cursor.6",
+    ),
     "link": ("com.apple.cursor.13",),
-    "text": ("com.apple.coregraphics.IBeam",),
-    "wait": ("com.apple.cursor.4",),
-    "grab-open": ("com.apple.cursor.12",),
+    "text": ("com.apple.coregraphics.IBeam", "com.apple.cursor.1"),
+    "wait": (
+        "com.apple.cursor.4",
+        "com.apple.coregraphics.Wait",
+        "com.apple.cursor.14",
+        "com.apple.cursor.15",
+        "com.apple.cursor.16",
+    ),
+    "grab-open": (
+        "com.apple.cursor.12",
+        "com.apple.cursor.39",
+        "com.apple.coregraphics.Move",
+    ),
     "grab-closed": ("com.apple.cursor.11",),
-    "resize-ew": ("com.apple.cursor.28",),
-    "resize-ns": ("com.apple.cursor.32",),
-    "resize-nwse": ("com.apple.cursor.34",),
-    "resize-nesw": ("com.apple.cursor.30",),
+    "resize-ew": (
+        "com.apple.cursor.28",
+        "com.apple.cursor.19",
+        "com.apple.cursor.17",
+        "com.apple.cursor.18",
+        "com.apple.cursor.27",
+        "com.apple.cursor.38",
+    ),
+    "resize-ns": (
+        "com.apple.cursor.32",
+        "com.apple.cursor.23",
+        "com.apple.cursor.21",
+        "com.apple.cursor.22",
+        "com.apple.cursor.31",
+        "com.apple.cursor.36",
+    ),
+    "resize-nwse": (
+        "com.apple.cursor.34",
+        "com.apple.cursor.33",
+        "com.apple.cursor.35",
+    ),
+    "resize-nesw": (
+        "com.apple.cursor.30",
+        "com.apple.cursor.29",
+        "com.apple.cursor.37",
+    ),
     "not-allowed": ("com.apple.cursor.3",),
-    "crosshair": ("com.apple.cursor.20",),
+    "crosshair": ("com.apple.cursor.20", "com.apple.cursor.41"),
+    "copy": ("com.apple.cursor.5", "com.apple.coregraphics.Copy"),
+    "make-alias": ("com.apple.cursor.2", "com.apple.coregraphics.Alias"),
+    "context-menu": (
+        "com.apple.cursor.24",
+        "com.apple.coregraphics.ArrowCtx",
+    ),
+    "help": ("com.apple.cursor.40",),
+    "zoom-in": ("com.apple.cursor.42",),
+    "zoom-out": ("com.apple.cursor.43",),
+    "text-vertical": ("com.apple.cursor.26",),
+    "screenshot-selection": ("com.apple.cursor.7", "com.apple.cursor.8"),
+    "screenshot-window": ("com.apple.cursor.9", "com.apple.cursor.10"),
+    "poof": ("com.apple.cursor.25",),
 }
 
 # Standard Windows cursor scheme slots and the way our states fill them.
@@ -100,7 +160,7 @@ WINDOWS_SCHEME_ROLES = (
 
 WINDOWS_ROLE_STATE: Dict[str, str] = {
     "Arrow": "arrow",
-    "Help": "arrow",
+    "Help": "help",
     "AppStarting": "wait",
     "Wait": "wait",
     "crosshair": "crosshair",
@@ -269,7 +329,7 @@ def _strip_png(paths: Sequence[Path], pixels: int) -> bytes:
             raise AssetError(f"动画帧尺寸不是 {pixels}×{pixels}")
         sheet.paste(frame, (0, index * pixels))
     buffer = io.BytesIO()
-    sheet.save(buffer, format="PNG", compress_level=9)
+    sheet.save(buffer, format="PNG", compress_level=9, optimize=True)
     return buffer.getvalue()
 
 
@@ -628,15 +688,14 @@ def _verify_mousecape(theme_out: Path, manifest: dict) -> Path:
            f"{path.name}：缺少 Cursors 字典")
     _check(cape.get("CapeName") == manifest["name"], f"{path.name}：CapeName 不符")
     cursors = cape["Cursors"]
+    _check("com.apple.coregraphics.Empty" not in cursors,
+           f"{path.name}：不能写入隐藏光标 Empty")
     for state, settings in manifest["cursors"].items():
         frames = int(settings["frameCount"])
         hotspot = (float(settings["hotSpot"]["x"]), float(settings["hotSpot"]["y"]))
-        found = False
         for identifier in MAC_CAPE_IDS[state]:
+            _check(identifier in cursors, f"Mousecape .cape 缺少标识符 {identifier}")
             entry = cursors.get(identifier)
-            if entry is None:
-                continue
-            found = True
             _check(entry.get("FrameCount") == frames, f"{identifier}：FrameCount 不符")
             _check(float(entry.get("FrameDuration", -1)) == float(settings["frameDuration"]),
                    f"{identifier}：FrameDuration 不符")
@@ -661,11 +720,10 @@ def _verify_mousecape(theme_out: Path, manifest: dict) -> Path:
                     raise
                 except Exception as error:
                     raise VerifyError(f"{identifier}：表示 PNG 无法读取：{error}")
-        _check(found, f"Mousecape .cape 缺少状态 {state}")
     return path
 
 
-def verify_output(theme_out: Path, max_bytes: int = MAX_TOTAL_BYTES) -> dict:
+def verify_output(theme_out: Path, max_bytes: int = MAX_PLATFORM_BYTES) -> dict:
     theme_out = theme_out.resolve()
     _check(theme_out.is_dir(), f"输出目录不存在：{theme_out}")
     cape_folder = _verify_cape_folder(theme_out)
@@ -679,13 +737,29 @@ def verify_output(theme_out: Path, max_bytes: int = MAX_TOTAL_BYTES) -> dict:
     windows_files = _verify_windows(theme_out, manifest)
     all_files = [p for p in theme_out.rglob("*") if p.is_file()]
     total_bytes = sum(p.stat().st_size for p in all_files)
-    _check(total_bytes <= max_bytes,
-           f"生成文件总计 {total_bytes} 字节，超过上限 {max_bytes} 字节")
+    mac_files = [
+        p for p in cape_folder.rglob("*") if p.is_file()
+    ]
+    mac_bytes = sum(p.stat().st_size for p in mac_files)
+    mousecape_bytes = mousecape_path.stat().st_size
+    windows_dir = theme_out / "windows"
+    windows_bytes = sum(
+        p.stat().st_size for p in windows_dir.rglob("*") if p.is_file()
+    )
+    _check(mac_bytes <= max_bytes,
+           f"Mac .cape 文件夹 {mac_bytes} 字节，超过上限 {max_bytes} 字节")
+    _check(mousecape_bytes <= max_bytes,
+           f"Mousecape .cape 文件 {mousecape_bytes} 字节，超过上限 {max_bytes} 字节")
+    _check(windows_bytes <= max_bytes,
+           f"Windows 文件夹 {windows_bytes} 字节，超过上限 {max_bytes} 字节")
     return {
         "cape_folder": cape_folder,
         "mousecape": mousecape_path,
         "windows_files": windows_files,
         "total_bytes": total_bytes,
+        "mac_bytes": mac_bytes,
+        "mousecape_bytes": mousecape_bytes,
+        "windows_bytes": windows_bytes,
         "file_count": len(all_files),
     }
 
@@ -709,7 +783,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"Mousecape .cape：{result['mousecape']}")
         print(f"Windows 文件：{', '.join(result['windows_files'])} + install.inf")
         print(f"校验通过：{result['file_count']} 个文件，共 {result['total_bytes']} 字节"
-              f"（上限 {MAX_TOTAL_BYTES} 字节）")
+              f"（Mac .cape 文件夹 {result['mac_bytes']} / Mousecape "
+              f"{result['mousecape_bytes']} / Windows {result['windows_bytes']} 字节，"
+              f"各项上限 {MAX_PLATFORM_BYTES} 字节）")
         return 0
     except (AssetError, VerifyError) as error:
         print(f"错误：{error}", file=sys.stderr)

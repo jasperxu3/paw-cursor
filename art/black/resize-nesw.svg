@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <defs>
+    <clipPath id="shaft-clip">
+      <rect x="10.10" y="13.05" width="12.80" height="6.90"/>
+    </clipPath>
+  </defs>
+  <g transform="rotate(-45 16.5 16.5)">
+    <g opacity="0.78">
+      <rect x="10.10" y="13.05" width="12.80" height="6.90" fill="none" stroke="#E6E6EE" stroke-width="2.10" stroke-linejoin="round"/>
+      <path d="M 4.25 16.00 Q 3.55 16.50, 4.25 17.00 L 9.65 22.35 Q 10.10 22.80, 10.10 22.10 L 10.10 10.90 Q 10.10 10.20, 9.65 10.65 Z" fill="none" stroke="#E6E6EE" stroke-width="2.10" stroke-linejoin="round"/>
+      <path d="M 28.75 16.00 Q 29.45 16.50, 28.75 17.00 L 23.35 22.35 Q 22.90 22.80, 22.90 22.10 L 22.90 10.90 Q 22.90 10.20, 23.35 10.65 Z" fill="none" stroke="#E6E6EE" stroke-width="2.10" stroke-linejoin="round"/>
+    </g>
+    <g clip-path="url(#shaft-clip)">
+      <rect x="10.10" y="13.05" width="12.80" height="6.90" fill="#2F2F34"/>
+      <rect x="12.70" y="12.25" width="2.00" height="8.50" rx="0.8" fill="#474750"/>
+      <rect x="18.30" y="12.25" width="2.00" height="8.50" rx="0.8" fill="#474750"/>
+    </g>
+    <rect x="10.10" y="13.05" width="12.80" height="6.90" fill="none" stroke="#141418" stroke-width="1.32" stroke-linejoin="round"/>
+    <path d="M 4.25 16.00 Q 3.55 16.50, 4.25 17.00 L 9.65 22.35 Q 10.10 22.80, 10.10 22.10 L 10.10 10.90 Q 10.10 10.20, 9.65 10.65 Z" fill="#F4EFE6" stroke="#141418" stroke-width="1.32" stroke-linejoin="round"/>
+    <path d="M 28.75 16.00 Q 29.45 16.50, 28.75 17.00 L 23.35 22.35 Q 22.90 22.80, 22.90 22.10 L 22.90 10.90 Q 22.90 10.20, 23.35 10.65 Z" fill="#F4EFE6" stroke="#141418" stroke-width="1.32" stroke-linejoin="round"/>
+  </g>
+</svg>

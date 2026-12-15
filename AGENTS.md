@@ -27,7 +27,7 @@
 - 构建：`swift build --disable-sandbox --package-path mac --scratch-path .run/mac-app/build`
 - 快测：`.run/mac-app/build/debug/paw-cursor validate art/orange`
 - 全量单测：`swift test --disable-sandbox --package-path mac --scratch-path .run/mac-app/build`
-- 打包菜单栏应用：`mac/script/build-app.sh`，产物在 `build/PawCursor.app` 和 `build/PawCursor-mac.zip`
+- 打包菜单栏应用：`mac/script/build-app.sh`，按推荐顺序打入 8 套内置猫爪（只带 `paw.json` 和 PNG，不含 `.svg`），产物在 `build/PawCursor.app` 和 `build/PawCursor-mac.zip`
 - 出图依赖（一次）：`python3 -m venv tools/.venv && tools/.venv/bin/python -m pip install -r tools/requirements.txt`
 - 一套图出 Mac `.cape` 和 Windows 文件：`tools/.venv/bin/python tools/build_assets.py art/orange --out build`
 - 校验已有出图结果：`tools/.venv/bin/python tools/build_assets.py --verify build/orange`

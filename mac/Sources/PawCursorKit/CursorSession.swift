@@ -25,4 +25,20 @@ struct CursorSession: Codable {
     func save(to url: URL) throws {
         try CursorSessionStore.save(self, to: url)
     }
+
+    static func hasActiveSession(at url: URL) -> Bool {
+        guard let session = try? load(from: url) else { return false }
+        return session.entries.values.contains { $0.theme != nil }
+    }
+
+    /// Removes the session record after every restored cursor passed read-back
+    /// verification, so no stale theme signature looks like an active session.
+    static func clearActiveSession(at url: URL) throws {
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        do {
+            try FileManager.default.removeItem(at: url)
+        } catch let error as CocoaError where error.code == .fileNoSuchFile {
+            return
+        }
+    }
 }

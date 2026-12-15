@@ -10,14 +10,18 @@ struct CursorImage {
     let duration: CGFloat
     let images: [CGImage]
 
-    struct Signature: Codable {
+    struct Signature: Codable, Equatable {
         let size: CGSize
         let hotSpot: CGPoint
         let frames: Int
         let representations: [Data]
 
         func matches(_ readBack: Signature) -> Bool {
-            size == readBack.size && hotSpot == readBack.hotSpot && frames == readBack.frames &&
+            abs(size.width - readBack.size.width) <= 1e-3 &&
+                abs(size.height - readBack.size.height) <= 1e-3 &&
+                abs(hotSpot.x - readBack.hotSpot.x) <= 1e-3 &&
+                abs(hotSpot.y - readBack.hotSpot.y) <= 1e-3 &&
+                frames == readBack.frames &&
                 !readBack.representations.isEmpty &&
                 readBack.representations.allSatisfy(representations.contains)
         }

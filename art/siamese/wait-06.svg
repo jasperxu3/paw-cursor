@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <g transform="translate(10.20, 26.10) rotate(-13.0) scale(13.992)" opacity="0.025">
+    <path d="M 0.00 -0.105 C 0.145 -0.105, 0.258 0.025, 0.258 0.170 C 0.258 0.305, 0.148 0.378, 0.00 0.378 C -0.148 0.378, -0.258 0.305, -0.258 0.170 C -0.258 0.025, -0.145 -0.105, 0.00 -0.105 Z" fill="#B67C6E"/>
+    <ellipse cx="-0.126" cy="-0.242" rx="0.108" ry="0.121" transform="rotate(-7 -0.126 -0.242)" fill="#CB9A8E"/>
+    <ellipse cx="0.126" cy="-0.242" rx="0.108" ry="0.121" transform="rotate(7 0.126 -0.242)" fill="#CB9A8E"/>
+    <ellipse cx="-0.312" cy="-0.078" rx="0.105" ry="0.114" transform="rotate(-15 -0.312 -0.078)" fill="#CB9A8E"/>
+    <ellipse cx="0.312" cy="-0.078" rx="0.105" ry="0.114" transform="rotate(15 0.312 -0.078)" fill="#CB9A8E"/>
+  </g>
+  <g transform="translate(21.80, 17.78) rotate(13.0) scale(14.496)" opacity="0.471">
+    <path d="M 0.00 -0.105 C 0.145 -0.105, 0.258 0.025, 0.258 0.170 C 0.258 0.305, 0.148 0.378, 0.00 0.378 C -0.148 0.378, -0.258 0.305, -0.258 0.170 C -0.258 0.025, -0.145 -0.105, 0.00 -0.105 Z" fill="#B67C6E"/>
+    <ellipse cx="-0.126" cy="-0.242" rx="0.108" ry="0.121" transform="rotate(-7 -0.126 -0.242)" fill="#CB9A8E"/>
+    <ellipse cx="0.126" cy="-0.242" rx="0.108" ry="0.121" transform="rotate(7 0.126 -0.242)" fill="#CB9A8E"/>
+    <ellipse cx="-0.312" cy="-0.078" rx="0.105" ry="0.114" transform="rotate(-15 -0.312 -0.078)" fill="#CB9A8E"/>
+    <ellipse cx="0.312" cy="-0.078" rx="0.105" ry="0.114" transform="rotate(15 0.312 -0.078)" fill="#CB9A8E"/>
+  </g>
+  <g transform="translate(10.20, 9.47) rotate(-13.0) scale(15.000)" opacity="1.000">
+    <path d="M 0.00 -0.105 C 0.145 -0.105, 0.258 0.025, 0.258 0.170 C 0.258 0.305, 0.148 0.378, 0.00 0.378 C -0.148 0.378, -0.258 0.305, -0.258 0.170 C -0.258 0.025, -0.145 -0.105, 0.00 -0.105 Z" fill="#B67C6E"/>
+    <ellipse cx="-0.126" cy="-0.242" rx="0.108" ry="0.121" transform="rotate(-7 -0.126 -0.242)" fill="#CB9A8E"/>
+    <ellipse cx="0.126" cy="-0.242" rx="0.108" ry="0.121" transform="rotate(7 0.126 -0.242)" fill="#CB9A8E"/>
+    <ellipse cx="-0.312" cy="-0.078" rx="0.105" ry="0.114" transform="rotate(-15 -0.312 -0.078)" fill="#CB9A8E"/>
+    <ellipse cx="0.312" cy="-0.078" rx="0.105" ry="0.114" transform="rotate(15 0.312 -0.078)" fill="#CB9A8E"/>
+  </g>
+</svg>

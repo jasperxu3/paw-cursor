@@ -1,14 +1,172 @@
 import CoreGraphics
 import Darwin
 import Foundation
+import PawCursorCore
 
 // macOS 27 ships the system arrows in a SkyLight resource separate from
 // registered overrides. Layout reference:
 // https://github.com/zc360/macOS27-Cursors-fix/blob/main/docs/SOURCES.md
 // The wait cursor stores its animation frames contiguously after the bitmap
 // header; stock restore rebuilds the same vertical sprite sheet the cape uses.
+// Other system cursors come from HIServices/Resources/cursors/<name>/ (with
+// the macos27 override directory when present). PDF pages are vertical frame
+// strips and are rendered at the same 1x/2x/5x/10x scales as theme artwork.
 enum StockCursorAsset {
     private static let path = "/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/Resources/CursorAsset"
+    private static let hiservicesCursorsPath = "/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/HIServices.framework/Versions/A/Resources/cursors"
+
+    private static let coreGraphicsIDs: [String: Int32] = [
+        "com.apple.coregraphics.Arrow": 0,
+        "com.apple.coregraphics.ArrowS": 100,
+        "com.apple.coregraphics.IBeam": 1,
+        "com.apple.coregraphics.IBeamS": 101,
+        "com.apple.coregraphics.Wait": 7,
+    ]
+
+    private static let resourceDirectories: [String: String] = [
+        "com.apple.coregraphics.IBeam": "ibeamhorizontal",
+        "com.apple.coregraphics.IBeamS": "ibeamhorizontal",
+        "com.apple.coregraphics.IBeamXOR": "ibeamhorizontal",
+        "com.apple.coregraphics.Alias": "makealias",
+        "com.apple.coregraphics.Copy": "copy",
+        "com.apple.coregraphics.Move": "move",
+        "com.apple.coregraphics.ArrowCtx": "contextualmenu",
+        "com.apple.coregraphics.Wait": "busybutclickable",
+        "com.apple.cursor.1": "ibeamhorizontal",
+        "com.apple.cursor.2": "makealias",
+        "com.apple.cursor.3": "notallowed",
+        "com.apple.cursor.4": "busybutclickable",
+        "com.apple.cursor.5": "copy",
+        "com.apple.cursor.7": "screenshotselection",
+        "com.apple.cursor.8": "screenshotselection",
+        "com.apple.cursor.9": "screenshotwindow",
+        "com.apple.cursor.10": "screenshotwindow",
+        "com.apple.cursor.11": "closedhand",
+        "com.apple.cursor.12": "openhand",
+        "com.apple.cursor.13": "pointinghand",
+        "com.apple.cursor.14": "countinguphand",
+        "com.apple.cursor.15": "countingdownhand",
+        "com.apple.cursor.16": "countingupandownhand",
+        "com.apple.cursor.17": "resizeleft",
+        "com.apple.cursor.18": "resizeright",
+        "com.apple.cursor.19": "resizeleftright",
+        "com.apple.cursor.20": "cross",
+        "com.apple.cursor.21": "resizeup",
+        "com.apple.cursor.22": "resizedown",
+        "com.apple.cursor.23": "resizeupdown",
+        "com.apple.cursor.24": "contextualmenu",
+        "com.apple.cursor.25": "poof",
+        "com.apple.cursor.26": "ibeamvertical",
+        "com.apple.cursor.27": "resizeeast",
+        "com.apple.cursor.28": "resizeeastwest",
+        "com.apple.cursor.29": "resizenortheast",
+        "com.apple.cursor.30": "resizenortheastsouthwest",
+        "com.apple.cursor.31": "resizenorth",
+        "com.apple.cursor.32": "resizenorthsouth",
+        "com.apple.cursor.33": "resizenorthwest",
+        "com.apple.cursor.34": "resizenorthwestsoutheast",
+        "com.apple.cursor.35": "resizesoutheast",
+        "com.apple.cursor.36": "resizesouth",
+        "com.apple.cursor.37": "resizesouthwest",
+        "com.apple.cursor.38": "resizewest",
+        "com.apple.cursor.39": "move",
+        "com.apple.cursor.40": "help",
+        "com.apple.cursor.41": "cell",
+        "com.apple.cursor.42": "zoomin",
+        "com.apple.cursor.43": "zoomout",
+    ]
+
+    static func image(named name: String) throws -> CursorImage {
+        guard name != CursorSystemMapping.hiddenIdentifier else {
+            throw WindowServerError("隐藏光标 Empty 不参与备份和替换")
+        }
+        let majorVersion = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+        if majorVersion == 27 {
+            if let id = coreGraphicsIDs[name] {
+                return try image(id: id)
+            }
+            if name == "com.apple.cursor.0" || name == "com.apple.cursor.6" {
+                return try arrow(id: 0)
+            }
+            if name == "com.apple.cursor.1" {
+                return try image(id: 1)
+            }
+        }
+        if let directory = resourceDirectories[name] {
+            return try resourceImage(directory: directory)
+        }
+        throw WindowServerError("没有 \(name) 的系统原图")
+    }
+
+    static func resourceImage(directory name: String) throws -> CursorImage {
+        let fileManager = FileManager.default
+        let base = URL(fileURLWithPath: hiservicesCursorsPath, isDirectory: true)
+        let override = base.appendingPathComponent("macos27", isDirectory: true)
+            .appendingPathComponent(name, isDirectory: true)
+        let directory: URL
+        if ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 27,
+           fileManager.fileExists(atPath: override.appendingPathComponent("cursor.pdf").path) {
+            directory = override
+        } else {
+            directory = base.appendingPathComponent(name, isDirectory: true)
+        }
+        let pdfURL = directory.appendingPathComponent("cursor.pdf")
+        let infoURL = directory.appendingPathComponent("info.plist")
+        guard fileManager.fileExists(atPath: pdfURL.path),
+              let infoData = try? Data(contentsOf: infoURL),
+              let plist = try? PropertyListSerialization.propertyList(
+                from: infoData, options: [], format: nil
+              ) as? [String: Any],
+              let document = CGPDFDocument(pdfURL as CFURL),
+              let page = document.page(at: 1) else {
+            throw WindowServerError("缺少 \(name) 的 HIServices 原始光标资源")
+        }
+        let frames = (plist["frames"] as? NSNumber)?.intValue ?? 1
+        let delay = (plist["delay"] as? NSNumber)?.doubleValue ?? 0
+        guard (1...64).contains(frames),
+              let hotX = (plist["hotx"] as? NSNumber)?.doubleValue,
+              let hotY = (plist["hoty"] as? NSNumber)?.doubleValue else {
+            throw WindowServerError("\(name) 的 HIServices 光标信息无效")
+        }
+        let box = page.getBoxRect(.mediaBox)
+        let frameHeight = box.height / CGFloat(frames)
+        guard box.width >= 1, frameHeight >= 1,
+              hotX >= 0, hotX < Double(box.width),
+              hotY >= 0, hotY < Double(frameHeight) else {
+            throw WindowServerError("\(name) 的 HIServices 光标尺寸或热点无效")
+        }
+        let images: [CGImage] = try [1, 2, 5, 10].map { scale in
+            let pixelWidth = max(1, Int((box.width * CGFloat(scale)).rounded()))
+            let framePixels = max(1, Int((frameHeight * CGFloat(scale)).rounded()))
+            let totalPixels = framePixels * frames
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let context = CGContext(
+                    data: nil, width: pixelWidth, height: totalPixels,
+                    bitsPerComponent: 8, bytesPerRow: pixelWidth * 4, space: space,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else {
+                throw WindowServerError("无法创建 \(name) 的原始光标画布")
+            }
+            context.clear(CGRect(x: 0, y: 0, width: pixelWidth, height: totalPixels))
+            context.interpolationQuality = .high
+            context.scaleBy(
+                x: CGFloat(pixelWidth) / box.width,
+                y: CGFloat(totalPixels) / box.height
+            )
+            context.drawPDFPage(page)
+            guard let image = context.makeImage() else {
+                throw WindowServerError("无法渲染 \(name) 的原始光标")
+            }
+            return image
+        }
+        return CursorImage(
+            size: CGSize(width: box.width, height: frameHeight),
+            hotSpot: CGPoint(x: hotX, y: hotY),
+            frames: frames,
+            duration: frames > 1 ? CGFloat(delay) : 0,
+            images: images
+        )
+    }
 
     static func arrowReadBackCandidates(id: Int32, arrowS: Int32?) throws -> [CursorImage] {
         let original = try arrow(id: id)
