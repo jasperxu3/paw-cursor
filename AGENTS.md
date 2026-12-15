@@ -6,7 +6,7 @@
 
 - **Mac**：macOS 14+，Swift 6，SwiftPM（不用 Xcode 工程）。菜单栏小应用 + 命令行。替换系统鼠标走私有接口（[决定 0001](docs/decisions/0001-private-cursor-api.md)）。
 - **出图**：Python 3 脚本，一套图同时出 Mac 的 `.cape` 和 Windows 的 `.cur`/`.ani`（Windows 文件可用 clickgen，MIT）。
-- **Windows**：第三阶段再定。
+- **Windows**：Windows 10/11（x64），Rust 原生 Win32（Cargo workspace 放 `windows/`，[决定 0002](docs/decisions/0002-windows-rust-native.md)）。免提权读写 `HKCU\Control Panel\Cursors` + `SPI_SETCURSORS`，单 `.exe` 绿色版（zip ≤ 3 MB）。方案见 `docs/plans/windows-v1.md`。
 
 ## 目录
 
@@ -15,7 +15,7 @@
 | `mac/` | Mac 应用和命令行（SwiftPM 包） |
 | `tools/` | 出图脚本 |
 | `art/<猫爪名>/` | 每套猫爪的定稿源图、热点表和导出结果 |
-| `windows/` | Windows 版（第三阶段） |
+| `windows/` | Windows 版（Rust Cargo workspace，核心库 + CLI + 托盘小应用） |
 | `docs/plans/`、`docs/decisions/` | 方案、已拍板的技术决定 |
 
 还没建的目录，第一个用到它的任务再建。任务书、总结、审查结论放 `.run/<任务>/`，生图候选、对比图、参考图放 `.run/assets/`；`.run/` 不进 git。
@@ -57,6 +57,7 @@
 | 文档 | 管什么 |
 |---|---|
 | `docs/plans/v1.md` | 第一版范围、阶段和取舍 |
+| `docs/plans/windows-v1.md` | Windows 版方案（Rust 原生 Win32、双切片交付） |
 | `docs/decisions/` | 已拍板的技术决定，一个决定一个文件 |
 
 同一类规则只写在一份文档里，其他地方只放链接。改了代码导致文档过期，要同一次一起改。
