@@ -22,16 +22,19 @@ enum CursorBackupPolicy {
         case .image(let current):
             let currentSignature = try current.signature()
             if let old = previous {
-                if old.theme?.matches(currentSignature) == true {
+                if old.matchesTheme(currentSignature) {
                     return CursorSession.Entry(
-                        before: old.before, wasSystemDefault: old.wasSystemDefault, theme: old.theme
+                        before: old.before,
+                        wasSystemDefault: old.wasSystemDefault,
+                        theme: old.theme,
+                        themeSegments: old.themeSegments
                     )
                 }
                 // A previous theme backup of a system cursor is sacred: if
                 // the current read-back is not a stock cursor (for example a
                 // different scale or an interrupted apply), never overwrite
                 // the saved original with paw pixels.
-                if old.theme != nil, old.wasSystemDefault,
+                if old.hasTheme, old.wasSystemDefault,
                    try matchesStock(currentSignature) == false {
                     return old
                 }

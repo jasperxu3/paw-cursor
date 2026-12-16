@@ -1,4 +1,5 @@
 import io
+import hashlib
 import json
 import plistlib
 import struct
@@ -161,6 +162,19 @@ class BuildAssetsTests(unittest.TestCase):
         with self.assertRaises(build_assets.VerifyError):
             build_assets.verify_output(self.theme_out, max_bytes=1)
 
+    def test_verify_output_passes_and_checks_total_size_limit(self):
+        result = build_assets.verify_output(self.theme_out)
+        self.assertGreater(result["total_bytes"], 0)
+        self.assertLessEqual(result["total_bytes"], build_assets.MAX_TOTAL_BYTES)
+        build_assets.verify_output(
+            self.theme_out, max_total_bytes=result["total_bytes"]
+        )
+        with self.assertRaises(build_assets.VerifyError) as ctx:
+            build_assets.verify_output(
+                self.theme_out, max_total_bytes=result["total_bytes"] - 1
+            )
+        self.assertIn("总和", str(ctx.exception))
+
     def test_windows_scheme_reg_has_standard_17_slots_in_order(self):
         manifest = {
             "arrow": {"hotSpot": {"x": 3, "y": 5}, "frameCount": 1, "frameDuration": 0},
@@ -277,6 +291,16 @@ class BuildAssetsTests(unittest.TestCase):
         with self.assertRaises(build_assets.AssetError):
             build_assets.load_theme(theme)
 
+        too_many = {
+            "wait": {"hotSpot": {"x": 1, "y": 1}, "frameCount": 25, "frameDuration": 0.052}
+        }
+        theme = make_synthetic_theme(
+            self.root / "bad3b", too_many, {"wait": {"frames": 25, "scales": (1,)}}
+        )
+        with self.assertRaises(build_assets.AssetError) as ctx:
+            build_assets.load_theme(theme)
+        self.assertIn("1～24", str(ctx.exception))
+
         bad_size = {
             "arrow": {"hotSpot": {"x": 1, "y": 1}, "frameCount": 1, "frameDuration": 0}
         }
@@ -284,6 +308,67 @@ class BuildAssetsTests(unittest.TestCase):
         write_png(theme / "arrow@2x.png", 160, (1, 2, 3, 4))  # wrong pixel size
         with self.assertRaises(build_assets.AssetError):
             build_assets.load_theme(theme)
+
+    def test_builtin_skins_each_have_distinct_24_frame_wait_in_four_scales(self):
+        skins = ["orange", "black", "calico", "tuxedo", "blue-white", "white",
+                 "silver-tabby", "siamese"]
+        expected_names = sorted(
+            f"wait-{frame:02d}@{scale}x.png"
+            for scale in build_assets.SCALES
+            for frame in range(1, 25)
+        )
+        signatures = set()
+        for skin in skins:
+            directory = REPO_ROOT / "art" / skin
+            files = sorted(directory.glob("wait-*.png"))
+            self.assertEqual([p.name for p in files], expected_names, skin)
+            digest = hashlib.sha256()
+            for path in files:
+                scale = int(path.stem.split("@")[1][:-1])
+                with Image.open(path) as image:
+                    self.assertEqual(image.size, (32 * scale, 32 * scale), f"{skin}/{path.name}")
+                    self.assertEqual(image.mode, "RGBA", f"{skin}/{path.name}")
+                    image.load()
+                digest.update(path.read_bytes())
+            signatures.add(digest.hexdigest())
+
+            manifest = json.loads((directory / "paw.json").read_text(encoding="utf-8"))
+            wait = manifest["cursors"]["wait"]
+            self.assertEqual(wait["frameCount"], 24, skin)
+            self.assertAlmostEqual(wait["frameDuration"], 0.052, places=9, msg=skin)
+            self.assertEqual(wait["hotSpot"], {"x": 16, "y": 16}, skin)
+            loaded = build_assets.load_theme(directory)
+            wait_spec = next(spec for spec in loaded.cursors if spec.state == "wait")
+            self.assertEqual(wait_spec.frame_count, 24, skin)
+        self.assertEqual(len(signatures), len(skins))
+
+    def test_wait_chain_has_126_complete_frames(self):
+        chain = REPO_ROOT / "art" / "wait-chain"
+        meta = json.loads((chain / "meta.json").read_text(encoding="utf-8"))
+        self.assertEqual(
+            meta, {"frameCount": 126, "frameDuration": 0.03125, "hotSpot": [16, 16]}
+        )
+        files = sorted(chain.glob("wait-*@2x.png"))
+        self.assertEqual(
+            [p.name for p in files],
+            sorted(f"wait-{frame:02d}@2x.png" for frame in range(1, 127)),
+        )
+        for path in files:
+            with Image.open(path) as image:
+                self.assertEqual(image.size, (64, 64), path.name)
+                self.assertEqual(image.mode, "RGBA", path.name)
+                image.verify()
+
+    def test_real_orange_theme_has_24_frame_wait_and_compact_output(self):
+        theme_out = build_assets.build_theme(REPO_ROOT / "art" / "orange", self.root / "orange")
+        result = build_assets.verify_output(theme_out)
+        manifest = json.loads((REPO_ROOT / "art" / "orange" / "paw.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["cursors"]["wait"]["frameCount"], 24)
+        self.assertAlmostEqual(manifest["cursors"]["wait"]["frameDuration"], 0.052)
+        self.assertIn("wait.ani", result["windows_files"])
+        self.assertLess(result["mac_bytes"], 3 * 1024 * 1024)
+        self.assertLess(result["windows_bytes"], 3 * 1024 * 1024)
+        self.assertLess(result["total_bytes"], 8 * 1024 * 1024)
 
     def test_placeholder_theme_under_one_megabyte(self):
         source = REPO_ROOT / "art" / "placeholder"
@@ -306,7 +391,7 @@ class BuildAssetsTests(unittest.TestCase):
                 manifest[state] = {
                     "hotSpot": {"x": 16, "y": 16},
                     "frameCount": 24,
-                    "frameDuration": 0.05,
+                    "frameDuration": 0.052,
                 }
                 specs[state] = {
                     "frames": 24,

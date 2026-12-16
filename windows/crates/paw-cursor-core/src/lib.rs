@@ -38,8 +38,9 @@ pub use i18n::{
 pub use icon::{encode_ico_from_rgba, encode_icon_dib};
 pub use image::{decode_png, render_canvas, resize_premultiplied, RenderedCanvas, RgbaImage};
 pub use preview::{
-    alpha_bbox, decode_preview_png, load_theme_preview, optical_center_offset,
-    AlphaBoundingBox, OpticalOffset, PreviewImage, PREVIEW_STATES,
+    alpha_bbox, decode_preview_png, load_theme_preview, load_theme_wait_animation,
+    optical_center_offset, AlphaBoundingBox, OpticalOffset, PreviewImage, WaitAnimation,
+    PREVIEW_STATES,
 };
 pub use manifest::{CursorSpec, HotSpot, PawManifest};
 pub use pathutil::strip_verbatim_prefix;

@@ -2,7 +2,7 @@
 
 use super::gdi::{Align, Painter};
 use super::{App, APP_ICON_48};
-use crate::palette::Palette;
+use crate::palette::{rgba, Palette};
 use crate::ui::{
     error_banner_layout, footer_layout, format_popper, header_layout, main_layout, settings_layout,
     slider_x_for_pt, Rect, UpdateUi, View,
@@ -152,8 +152,14 @@ fn draw_main(app: &App, p: &Painter, pal: &Palette, lang: Language, font: &str, 
     p.stroke_circle(disc_cx, disc_cy, 54.0, pal.border, 1.0);
     let preview_px = (pt as f32 * 2.8).clamp(20.0, 120.0);
     if system {
-        draw_system_arrow(p, disc_cx, disc_cy, preview_px, pal);
-    } else if let Some(preview) = app.preview.as_ref() {
+        draw_windows_logo(p, disc_cx, disc_cy, pal);
+    } else if let Some(preview) = app
+        .wait_anim
+        .as_ref()
+        .filter(|_| app.ui.preview == crate::ui::PreviewState::Wait)
+        .map(|anim| anim.frame_at(app.wait_anim_elapsed_ms()))
+        .or(app.preview.as_ref())
+    {
         let (dx, dy) = preview.optical.translate_px(preview_px, preview_px);
         let dest_x = disc_cx - preview_px / 2.0 + dx;
         let dest_y = disc_cy - preview_px / 2.0 + dy;
@@ -312,39 +318,131 @@ fn draw_main(app: &App, p: &Painter, pal: &Palette, lang: Language, font: &str, 
     }
 }
 
-fn draw_system_arrow(p: &Painter, cx: f32, cy: f32, size: f32, pal: &Palette) {
-    // Classic Windows white arrow with dark border, strictly visually centered.
-    // Normalized coordinates match the prototype system-cursor viewBox.
-    let raw = [
-        (8.0, 3.5),
-        (8.0, 24.4),
-        (13.1, 19.6),
-        (16.6, 27.7),
-        (19.9, 26.3),
-        (16.5, 18.3),
-        (23.7, 18.3),
-    ];
-    let (vx, vy, vw, vh): (f32, f32, f32, f32) = (7.0, 2.5, 17.7, 26.2);
-    let scale = size / vh.max(vw);
-    let ox = cx - (vx + vw / 2.0 - 7.0) * scale;
-    let oy = cy - (vy + vh / 2.0 - 2.5) * scale;
-    let pts: Vec<(f32, f32)> = raw
-        .iter()
-        .map(|&(x, y)| (ox + (x - vx) * scale, oy + (y - vy) * scale))
-        .collect();
-    p.fill_polygon(&pts, pal.white);
-    // Outline by stroking edges in dark ink.
-    let ink = 0xFF14_1216u32;
-    for pair in [
-        (pts[0], pts[1]),
-        (pts[1], pts[2]),
-        (pts[2], pts[3]),
-        (pts[3], pts[4]),
-        (pts[4], pts[5]),
-        (pts[5], pts[6]),
-        (pts[6], pts[0]),
-    ] {
-        p.line(pair.0 .0, pair.0 .1, pair.1 .0, pair.1 .1, ink, (size * 0.055).max(1.2));
+/// Device-pixel layout for the 2×2 Windows four-pane mark.
+#[derive(Debug, Clone, Copy)]
+struct WindowsLogoGeometry {
+    /// Pane rects in logical px (x, y, w, h): TL, TR, BL, BR.
+    panes: [(f32, f32, f32, f32); 4],
+    left_px: i32,
+    top_px: i32,
+    total_px: i32,
+    gap_px: i32,
+    pane_px: i32,
+}
+
+fn windows_logo_geometry(cx: f32, cy: f32, scale: f32) -> WindowsLogoGeometry {
+    let s = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+    // ~40% of the 108 px disc (≈43 logical px), snapped to an even device-pixel
+    // side so the 2×2 grid can be centred on whole pixels.
+    let total_px = (((43.0 * s) / 2.0).round() as i32 * 2).max(4);
+    // Cross gap ≈3–3.5 logical px; keep it even in device pixels so both panes
+    // stay identical and every edge lands on a whole pixel.
+    let mut gap_px = ((3.2 * s).round() as i32).max(1);
+    if gap_px % 2 != 0 {
+        gap_px += 1;
+    }
+    let max_gap_px = ((total_px / 3) & !1).max(2);
+    let gap_px = gap_px.min(max_gap_px);
+    let pane_px = (total_px - gap_px) / 2;
+    let center_x_px = (cx * s).round() as i32;
+    let center_y_px = (cy * s).round() as i32;
+    let left_px = center_x_px - total_px / 2;
+    let top_px = center_y_px - total_px / 2;
+    let right_x_px = left_px + pane_px + gap_px;
+    let bottom_y_px = top_px + pane_px + gap_px;
+    let pane = pane_px as f32 / s;
+    let pane_rect = |x: i32, y: i32| -> (f32, f32, f32, f32) {
+        (x as f32 / s, y as f32 / s, pane, pane)
+    };
+    WindowsLogoGeometry {
+        panes: [
+            pane_rect(left_px, top_px),
+            pane_rect(right_x_px, top_px),
+            pane_rect(left_px, bottom_y_px),
+            pane_rect(right_x_px, bottom_y_px),
+        ],
+        left_px,
+        top_px,
+        total_px,
+        gap_px,
+        pane_px,
+    }
+}
+
+fn draw_windows_logo(p: &Painter, cx: f32, cy: f32, pal: &Palette) {
+    let s = if p.scale.is_finite() && p.scale > 0.0 {
+        p.scale
+    } else {
+        1.0
+    };
+    let geo = windows_logo_geometry(cx, cy, s);
+
+    // Very soft warm shadow: four stacked low-alpha projections give a gentle
+    // falloff while keeping the icon edges themselves perfectly crisp.
+    let base_alpha: f32 = if pal.is_dark { 0.40 } else { 0.16 };
+    let layer_alpha = 1.0 - (1.0 - base_alpha).powf(0.25);
+    let shadow = if pal.is_dark {
+        rgba(0, 0, 0, layer_alpha)
+    } else {
+        rgba(30, 22, 14, layer_alpha)
+    };
+    let y_off_px = (3.0 * s).round() as i32;
+    for layer in (1..=4).rev() {
+        let spread_px = (layer as f32 * s).round() as i32;
+        let x = (geo.left_px - spread_px) as f32 / s;
+        let y = (geo.top_px - spread_px + y_off_px) as f32 / s;
+        let size = (geo.total_px + spread_px * 2) as f32 / s;
+        p.fill_rect(x, y, size, size, shadow);
+    }
+
+    // Restore the cross gap over the shadow (the preview disc is a flat fill).
+    let gap_x = (geo.left_px + geo.pane_px) as f32 / s;
+    let gap_y = (geo.top_px + geo.pane_px) as f32 / s;
+    let gap = geo.gap_px as f32 / s;
+    let full = geo.total_px as f32 / s;
+    p.fill_rect(gap_x, geo.top_px as f32 / s, gap, full, pal.disc_bg);
+    p.fill_rect(geo.left_px as f32 / s, gap_y, full, gap, pal.disc_bg);
+
+    for (x, y, w, h) in geo.panes {
+        p.fill_rect(x, y, w, h, pal.text);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_logo_is_equal_pixel_snapped_and_centered() {
+        for &scale in &[1.0_f32, 1.25, 1.5, 2.0] {
+            let geo = windows_logo_geometry(165.0, 158.0, scale);
+            let (_, _, w0, h0) = geo.panes[0];
+            for &(_, _, w, h) in &geo.panes {
+                assert!((w - w0).abs() < 1e-4, "scale {scale}: unequal widths");
+                assert!((h - h0).abs() < 1e-4, "scale {scale}: unequal heights");
+                assert!((w - h).abs() < 1e-4, "scale {scale}: not square");
+            }
+            let side = geo.panes[1].0 + geo.panes[1].2 - geo.panes[0].0;
+            let gap = geo.panes[1].0 - (geo.panes[0].0 + geo.panes[0].2);
+            assert!(
+                side >= 108.0 * 0.38 && side <= 108.0 * 0.42,
+                "scale {scale}: side {}",
+                side
+            );
+            assert!(
+                gap >= 2.7 && gap <= 4.05,
+                "scale {scale}: gap {}",
+                gap
+            );
+            let min_x = geo.panes[0].0;
+            let max_x = geo.panes[1].0 + geo.panes[1].2;
+            let min_y = geo.panes[0].1;
+            let max_y = geo.panes[2].1 + geo.panes[2].3;
+            let cx_px = ((min_x + max_x) / 2.0 - 165.0) * scale;
+            let cy_px = ((min_y + max_y) / 2.0 - 158.0) * scale;
+            assert!(cx_px.abs() <= 0.5, "scale {scale}: center x offset {cx_px}");
+            assert!(cy_px.abs() <= 0.5, "scale {scale}: center y offset {cy_px}");
+        }
     }
 }
 

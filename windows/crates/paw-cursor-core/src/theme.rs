@@ -1,4 +1,7 @@
-use crate::embedded::{EMBEDDED_SKINS, EMBEDDED_TOTAL_BYTES};
+use crate::embedded::{
+    EMBEDDED_SKINS, EMBEDDED_TOTAL_BYTES, EMBEDDED_WAIT_FRAME_COUNT,
+    EMBEDDED_WAIT_FRAME_DURATION, EMBEDDED_WAIT_HOTSPOT_X, EMBEDDED_WAIT_HOTSPOT_Y,
+};
 use crate::error::{CoreError, Result};
 use crate::image::{decode_png, RgbaImage};
 use crate::manifest::{HotSpot, PawManifest};
@@ -259,30 +262,33 @@ impl Theme {
         match &self.storage {
             Storage::Embedded(index) => {
                 let skin = &EMBEDDED_SKINS[*index];
-                let count = spec.frame_count.unwrap_or(skin.wait_frames.len() as u32);
-                if count == 0 {
-                    return Ok(None);
-                }
-                if count as usize > skin.wait_frames.len() {
+                // Built-in Windows themes always use the shared 126-frame
+                // 6-cat relay chain from art/wait-chain/ (its timing and hot
+                // spot come from wait-chain/meta.json), independent of each
+                // Mac skin's own 24-frame paw.json.
+                let _ = spec;
+                let count = EMBEDDED_WAIT_FRAME_COUNT as usize;
+                if count == 0 || count > skin.wait_frames.len() {
                     return Err(CoreError::new(format!(
-                        "theme `{}` paw.json declares {count} wait frames but only {} are embedded",
+                        "theme `{}` has {} embedded wait frames, expected {count}",
                         self.id,
                         skin.wait_frames.len()
                     )));
                 }
-                let duration = {
-                    let value = spec.duration_secs();
-                    if value > 0.0 {
-                        value
-                    } else {
-                        DEFAULT_WAIT_DURATION_SECS
-                    }
+                let duration = if EMBEDDED_WAIT_FRAME_DURATION > 0.0 {
+                    EMBEDDED_WAIT_FRAME_DURATION
+                } else {
+                    DEFAULT_WAIT_DURATION_SECS
                 };
-                let frames = skin.wait_frames[..count as usize]
+                let hot_spot = HotSpot {
+                    x: EMBEDDED_WAIT_HOTSPOT_X,
+                    y: EMBEDDED_WAIT_HOTSPOT_Y,
+                };
+                let frames = skin.wait_frames[..count]
                     .iter()
                     .map(|bytes| Cow::Borrowed(*bytes))
                     .collect();
-                Ok(Some((spec.hot_spot, duration, frames)))
+                Ok(Some((hot_spot, duration, frames)))
             }
             Storage::Directory(dir) => {
                 let count = spec.frame_count.unwrap_or(1);

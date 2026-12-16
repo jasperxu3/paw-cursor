@@ -178,8 +178,8 @@ mod tests {
                     vec![32, 48, 64, 96]
                 );
                 let ani = verify_ani(&map["wait.ani"]).unwrap();
-                assert_eq!(ani.frame_count, 24);
-                assert_eq!(ani.default_rate, 3);
+                assert_eq!(ani.frame_count, 126);
+                assert_eq!(ani.default_rate, 2);
                 assert_eq!(
                     ani.frames[0]
                         .entries
@@ -231,7 +231,7 @@ mod tests {
         )
         .unwrap();
         let info = verify_ani(&bytes).unwrap();
-        assert_eq!(info.frame_count, 24);
+        assert_eq!(info.frame_count, 126);
         assert_eq!(
             info.frames[0].entries.iter().map(|e| e.canvas).collect::<Vec<_>>(),
             vec![48]

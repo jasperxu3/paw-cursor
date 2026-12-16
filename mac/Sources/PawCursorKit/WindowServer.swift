@@ -187,65 +187,27 @@ public final class WindowServer {
         }
     }
 
-    private struct ThemeSlots {
-        let images: [String: CursorImage]
-        let artworkKindBySlot: [String: CursorKind]
-    }
-
-    private func themeSlots(
-        _ theme: CursorTheme, scale: Double, includeFallbacks: Bool = true
-    ) -> ThemeSlots {
-        var images: [String: CursorImage] = [:]
-        var artworkKindBySlot: [String: CursorKind] = [:]
-        var appearances: [CursorKind: CursorImage] = [:]
-        for kind in CursorKind.allCases {
-            let artwork: CursorArtwork?
-            if includeFallbacks {
-                artwork = theme.artwork(for: kind)
-            } else {
-                artwork = theme.cursors.first(where: { $0.kind == kind })
-            }
-            guard let artwork else { continue }
-            let appearance: CursorImage
-            if let cached = appearances[artwork.kind] {
-                appearance = cached
-            } else {
-                appearance = CursorImage(
-                    size: CursorScale.scaledSize(for: scale),
-                    hotSpot: CursorScale.scaledHotSpot(artwork.hotSpot, scale: scale),
-                    frames: artwork.frameCount,
-                    duration: artwork.frameDuration, images: artwork.representations
-                )
-                appearances[artwork.kind] = appearance
-            }
-            for name in names(for: kind) {
-                images[name] = appearance
-                artworkKindBySlot[name] = artwork.kind
-            }
+    private func themePlan(
+        _ theme: CursorTheme,
+        scale: Double,
+        includeFallbacks: Bool = true
+    ) -> CursorThemePlan {
+        CursorThemePlan(
+            theme: theme,
+            scale: scale,
+            includeFallbacks: includeFallbacks
+        ) { [self] kind in
+            names(for: kind)
         }
-        return ThemeSlots(images: images, artworkKindBySlot: artworkKindBySlot)
-    }
-
-    private func themeImages(_ theme: CursorTheme, includeFallbacks: Bool = true) -> [String: CursorImage] {
-        themeSlots(theme, scale: CursorScale.defaultScale, includeFallbacks: includeFallbacks).images
     }
 
     private var placeholderImages: [String: CursorImage] {
         let url = URL(fileURLWithPath: "art/placeholder", isDirectory: true)
         guard let placeholder = try? CursorTheme(directory: url) else { return [:] }
-        return themeImages(placeholder, includeFallbacks: false)
-    }
-
-    private func orderedNames(for images: [String: CursorImage]) -> [String] {
-        var seen = Set<String>()
-        var result: [String] = []
-        for kind in CursorKind.allCases {
-            for name in names(for: kind)
-            where images[name] != nil && seen.insert(name).inserted {
-                result.append(name)
-            }
+        let plan = themePlan(placeholder, scale: CursorScale.defaultScale, includeFallbacks: false)
+        return plan.slots.reduce(into: [String: CursorImage]()) { result, item in
+            result[item.key] = item.value.image
         }
-        return result
     }
 
     private func backupEntry(
@@ -346,15 +308,17 @@ public final class WindowServer {
         defer { _ = setCursorScale(connection, current) }
     }
 
-    public func apply(_ theme: CursorTheme, scale: Double = 1.0) throws {
+    public func apply(
+        _ theme: CursorTheme,
+        scale: Double = 1.0
+    ) throws {
         let requested = Set(theme.cursors.map(\.kind))
         guard requested.contains(.arrow), requested.contains(.link) else {
             throw WindowServerError("主题必须同时包含 arrow 和 link")
         }
 
-        let slots = themeSlots(theme, scale: scale)
-        let images = slots.images
-        let targetNames = orderedNames(for: images)
+        let plan = themePlan(theme, scale: scale)
+        let targetNames = plan.orderedNames
         let (backup, activeNames) = try prepareBackup(
             targetNames: Set(targetNames), orderedNames: targetNames
         )
@@ -364,17 +328,17 @@ public final class WindowServer {
         var signatureCache: [CursorKind: CursorImage.Signature] = [:]
         var registrations: [String: (image: CursorImage, signature: CursorImage.Signature)] = [:]
         for name in activeNames {
-            guard let image = images[name], let artworkKind = slots.artworkKindBySlot[name] else {
+            guard let slot = plan.slot(for: name) else {
                 throw WindowServerError("主题缺少 \(name)")
             }
             let signature: CursorImage.Signature
-            if let cached = signatureCache[artworkKind] {
+            if let cached = signatureCache[slot.kind] {
                 signature = cached
             } else {
-                signature = try image.signature()
-                signatureCache[artworkKind] = signature
+                signature = try slot.image.signature()
+                signatureCache[slot.kind] = signature
             }
-            registrations[name] = (image: image, signature: signature)
+            registrations[name] = (image: slot.image, signature: signature)
         }
 
         // Arrow can read back through ArrowS. Finish writing every alias
@@ -414,7 +378,9 @@ public final class WindowServer {
                         guard let entry = backup.entries[name] else {
                             throw WindowServerError("没有 \(name) 的换上前备份")
                         }
-                        committed[name] = entry.committing(theme: registration.signature)
+                        committed[name] = entry.committing(
+                            theme: registration.signature
+                        )
                     }
                     try CursorSession(entries: committed).save(to: sessionURL)
                 },
@@ -423,8 +389,11 @@ public final class WindowServer {
                 }
             )
         } catch let failure as CursorApply.Failure {
-            let detail = failure.rollback.map(restoreLine).joined(separator: "\n")
-            throw WindowServerError("换上失败：\(failure.cause.localizedDescription)\n\(detail)")
+            let headline = "换上失败：\(failure.cause.localizedDescription)"
+            guard let detail = Self.failureReport(failure.rollback) else {
+                throw WindowServerError(headline)
+            }
+            throw WindowServerError("\(headline)\n\(detail)")
         }
     }
 
@@ -434,13 +403,21 @@ public final class WindowServer {
         case keepUnregistered(Int32)
     }
 
+    /// Builds a registrable write target. Backups with more than 24 frames
+    /// (e.g. macOS 27's 30-frame system `Wait`) are evenly resampled so they
+    /// can be legally re-registered; verification then uses the adapted
+    /// 24-frame image's signature.
+    private func restorationTarget(_ image: CursorImage) throws -> RestorationTarget {
+        .write(try image.adaptedForRegistration(maxFrames: CursorTheme.maxFrameCount))
+    }
+
     private func restore(_ backup: CursorSession, names: [String]) -> [CursorRestoration.Result] {
         let targets = names.reduce(into: [String: Result<RestorationTarget, Error>]()) { result, name in
             result[name] = Result {
                 guard let entry = backup.entries[name] else {
                     throw WindowServerError("没有该光标的换上前备份")
                 }
-                return try .write(entry.before.appearance())
+                return try restorationTarget(entry.before.appearance())
             }
         }
         return restore(targets, names: names)
@@ -463,7 +440,7 @@ public final class WindowServer {
                         guard !systemSignature.matches(current) else {
                             throw WindowServerError("系统图和遗留占位图无法区分")
                         }
-                        return .write(original)
+                        return try restorationTarget(original)
                     }
                     if try matchesStock(current, named: name) { return .keepRegistered(current) }
                     throw WindowServerError("没有备份，当前光标也不是已知的旧版占位图")
@@ -506,10 +483,18 @@ public final class WindowServer {
         })
     }
 
-    private func restoreLine(_ result: CursorRestoration.Result) -> String {
+    nonisolated private static func restoreLine(_ result: CursorRestoration.Result) -> String {
         let state = result.verified ? "已恢复（读回复核通过）" : "未确认恢复（\(result.readBackError ?? "读回失败")）"
         let detail = result.writeError.map { "；写回错误：\($0)" } ?? ""
         return "\(result.name)：\(state)\(detail)"
+    }
+
+    /// Formats only failed slots (`!verified || writeError != nil`); restored
+    /// slots whose read-back passed are omitted from error reports.
+    nonisolated public static func failureReport(_ results: [CursorRestoration.Result]) -> String? {
+        let failures = CursorRestoration.failures(from: results)
+        guard !failures.isEmpty else { return nil }
+        return failures.map(restoreLine).joined(separator: "\n")
     }
 
     public func restore() throws {
@@ -519,12 +504,11 @@ public final class WindowServer {
         } else {
             results = recoverLegacyPlaceholder()
         }
-        let report = results.map(restoreLine).joined(separator: "\n")
-        guard results.allSatisfy({ $0.verified && $0.writeError == nil }) else {
-            throw WindowServerError("还原有错误：\n\(report)")
+        if let failures = Self.failureReport(results) {
+            throw WindowServerError("还原有错误：\n\(failures)")
         }
         try CursorSession.clearActiveSession(at: sessionURL)
-        print(report)
+        print(results.map(Self.restoreLine).joined(separator: "\n"))
     }
 
     nonisolated public static func hasActiveSession(at url: URL) -> Bool {
@@ -538,30 +522,24 @@ public final class WindowServer {
     /// Read-only check used on startup after "keep cursor on quit": verifies
     /// every target slot already matches the remembered theme and scale so the
     /// app can adopt state and activate the keeper without rewriting disk.
-    public func isApplied(_ theme: CursorTheme, scale: Double = 1.0) -> Bool {
-        let slots = themeSlots(theme, scale: scale)
-        let targetNames = orderedNames(for: slots.images)
+    public func isApplied(
+        _ theme: CursorTheme,
+        scale: Double = 1.0
+    ) -> Bool {
+        let plan = themePlan(theme, scale: scale)
+        let targetNames = plan.orderedNames
         guard !targetNames.isEmpty else { return false }
-        var signatures: [CursorKind: CursorImage.Signature] = [:]
+        var cache = CursorSlotSignatureCache()
         for name in targetNames {
-            guard let image = slots.images[name], let artworkKind = slots.artworkKindBySlot[name] else {
-                return false
-            }
-            let expected: CursorImage.Signature
-            if let cached = signatures[artworkKind] {
-                expected = cached
-            } else {
-                guard let signature = try? image.signature() else { return false }
-                signatures[artworkKind] = signature
-                expected = signature
-            }
+            guard let slot = plan.slot(for: name) else { return false }
             let matched: Bool = autoreleasepool {
                 guard let observed = try? lookup(name),
-                      case .image(let current) = observed,
-                      let actual = try? current.signature() else { return false }
-                return expected.matches(actual)
+                      case .image(let current) = observed else { return false }
+                return (try? CursorSlotMatcher.matches(
+                    observed: current, slot: slot, cache: &cache
+                )) ?? false
             }
-            if !matched { return false }
+            guard matched else { return false }
         }
         return true
     }
@@ -615,7 +593,8 @@ public final class WindowServer {
                 case .image(let current):
                     let actual = try current.signature()
                     let entry = backup?.entries[name]
-                    if try entry?.theme?.matches(actual) == true || placeholder[name]?.signature().matches(actual) == true {
+                    let matchesPlaceholder = (try? placeholder[name]?.signature().matches(actual)) == true
+                    if entry?.matchesTheme(actual) == true || matchesPlaceholder {
                         label = "本程序的图"
                     } else if let entry, (try? entry.before.appearance().signature().matches(actual)) == true {
                         label = entry.wasSystemDefault ? "系统默认（匹配保存的原图）" : "匹配换上前的光标"

@@ -30,6 +30,7 @@ final class PopoverModel: ObservableObject {
     @Published var view: ViewKind = .main
     @Published var previewState: CursorPreviewState = .arrow
     @Published var previewImages: [CursorPreviewState: LoadedPreviewImage] = [:]
+    @Published var waitAnimation: LoadedPreviewAnimation?
     @Published var bannerMessage: String?
     @Published var bannerIsError = false
     @Published var toastMessage: String?
@@ -196,8 +197,15 @@ final class PopoverModel: ObservableObject {
         bannerMessage = nil
         bannerIsError = false
         toastMessage = nil
-        previewImages = [:]
-        previewState = .arrow
+        clearPreviewCache()
         updateIndicator.cancelChecking()
+    }
+
+    /// Releases decoded preview-stage frames (including the selected skin's
+    /// 24-frame `wait` animation) without touching persistent UI state.
+    func clearPreviewCache() {
+        previewImages = [:]
+        waitAnimation = nil
+        previewState = .arrow
     }
 }

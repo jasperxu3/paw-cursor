@@ -6,6 +6,10 @@ import XCTest
 @testable import PawCursorCore
 
 final class CursorThemeTests: XCTestCase {
+    private let bundledSkins = [
+        "orange", "black", "calico", "tuxedo", "blue-white", "white", "silver-tabby", "siamese"
+    ]
+
     func testLoadsStaticTheme() throws {
         try withTheme { directory in
             try writeImage("arrow@1x.png", in: directory)
@@ -36,6 +40,21 @@ final class CursorThemeTests: XCTestCase {
                 assertInvalid(directory, message: "1～24")
             }
         }
+    }
+
+    func testRejects25FrameAnimation() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let manifest = """
+        {"name": "Wait25", "cursors": {"wait": {"hotSpot": {"x": 16, "y": 16}, "frameCount": 25, "frameDuration": 0.03125}}}
+        """
+        try Data(manifest.utf8).write(to: directory.appendingPathComponent("paw.json"))
+        for frame in 1...25 {
+            try writeImage("wait-\(String(format: "%02d", frame))@1x.png", in: directory)
+        }
+        assertInvalid(directory, message: "1～24")
     }
 
     func testRejectsMismatchedAnimationFiles() throws {
@@ -88,6 +107,58 @@ final class CursorThemeTests: XCTestCase {
         XCTAssertEqual(wait.frameCount, 8)
         XCTAssertEqual(wait.frameDuration, 0.14)
         XCTAssertEqual(wait.representations.map(\.height), [32 * 8])
+    }
+
+    func testLoads24FrameWaitInAllFourScales() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let manifest = """
+        {"name": "Wait24", "cursors": {"wait": {"hotSpot": {"x": 16, "y": 16}, "frameCount": 24, "frameDuration": 0.052}}}
+        """
+        try Data(manifest.utf8).write(to: directory.appendingPathComponent("paw.json"))
+        for scale in [1, 2, 5, 10] {
+            for frame in 1...24 {
+                try writeImage(
+                    "wait-\(String(format: "%02d", frame))@\(scale)x.png",
+                    in: directory, size: 32 * scale
+                )
+            }
+        }
+
+        let wait = try XCTUnwrap(CursorTheme(directory: directory).cursors.first)
+        XCTAssertEqual(wait.frameCount, 24)
+        XCTAssertEqual(wait.frameDuration, 0.052, accuracy: 1e-9)
+        XCTAssertEqual(wait.representations.map(\.width), [32, 64, 160, 320])
+        XCTAssertEqual(wait.representations.map(\.height), [32 * 24, 64 * 24, 160 * 24, 320 * 24])
+    }
+
+    func testRejectsWrongSized10xAnimationFrame() throws {
+        try withTheme(frames: 2) { directory in
+            try writeImage("arrow-01@1x.png", in: directory)
+            try writeImage("arrow-02@1x.png", in: directory)
+            try writeImage("arrow-01@10x.png", in: directory, size: 64)
+            try writeImage("arrow-02@10x.png", in: directory, size: 64)
+            assertInvalid(directory, message: "arrow-01@10x.png 必须是 320×320 px")
+        }
+    }
+
+    func testBundledThemesAreValidWith24FrameWaitInAllFourScales() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let expectedHeights = [32 * 24, 64 * 24, 160 * 24, 320 * 24]
+        for skin in bundledSkins {
+            let theme = try CursorTheme(directory: root.appendingPathComponent("art/\(skin)", isDirectory: true))
+            XCTAssertFalse(theme.cursors.isEmpty, skin)
+            let wait = try XCTUnwrap(theme.cursors.first { $0.kind == .wait }, skin)
+            XCTAssertEqual(wait.frameCount, 24, skin)
+            XCTAssertEqual(wait.frameDuration, 0.052, accuracy: 1e-9, skin)
+            XCTAssertEqual(wait.hotSpot, CGPoint(x: 16, y: 16), skin)
+            XCTAssertEqual(wait.representations.map(\.width), [32, 64, 160, 320], skin)
+            XCTAssertEqual(wait.representations.map(\.height), expectedHeights, skin)
+        }
     }
 
     func testLoadsAllTwentyTwoStatesIncludingSupplementalStates() throws {

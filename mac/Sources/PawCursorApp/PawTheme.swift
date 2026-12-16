@@ -15,9 +15,9 @@ extension Color {
 }
 
 enum PopoverMetrics {
-    static let width: CGFloat = 330
+    static let width: CGFloat = 328
     static let headerHeight: CGFloat = 56
-    static let bodyHeight: CGFloat = 468
+    static let bodyHeight: CGFloat = 459
     static let footerHeight: CGFloat = 48
     static let totalHeight: CGFloat = headerHeight + bodyHeight + footerHeight
     static let horizontalPadding: CGFloat = 14
@@ -86,25 +86,25 @@ struct PopoverPalette {
         isDark = mode == .dark
         if mode == .light {
             background = Color(hex: 0xFFFFFF)
-            stageCard = Color(hex: 0xF7F7F8)
-            stage = Color(hex: 0xF2F2F4)
-            panel = Color(hex: 0xF7F7F8)
-            groupBg = Color(hex: 0xF7F7F8)
-            footer = Color(hex: 0xF4F4F5)
+            stageCard = Color(hex: 0xFAF9F7)
+            stage = Color(hex: 0xF5F3F0)
+            panel = Color(hex: 0xFAFAF9)
+            groupBg = Color(hex: 0xF7F7F6)
+            footer = Color(hex: 0xF7F7F5)
             card = Color(hex: 0xFFFFFF)
-            soft = Color(hex: 0xF4F4F5)
+            soft = Color(hex: 0xF3F2F0)
             border = Color.black.opacity(0.06)
             borderStrong = Color.black.opacity(0.09)
             borderHover = Color.black.opacity(0.16)
             divider = Color.black.opacity(0.055)
             text = Color(hex: 0x1D1D22)
-            text2 = Color(hex: 0x5A5D6C)
-            text3 = Color(hex: 0x8A8D9C)
+            text2 = Color(hex: 0x6E7080)
+            text3 = Color(hex: 0x9A9CA8)
             accent = Color(hex: 0xEA7A24)
             accentSoft = Color(hex: 0xFFF4EA)
-            accentBorder = Color(red: 234.0 / 255.0, green: 122.0 / 255.0, blue: 36.0 / 255.0, opacity: 0.42)
+            accentBorder = Color(red: 234.0 / 255.0, green: 122.0 / 255.0, blue: 36.0 / 255.0, opacity: 0.34)
             accentText = Color(hex: 0x9C4810)
-            accentRing = Color(red: 234.0 / 255.0, green: 122.0 / 255.0, blue: 36.0 / 255.0, opacity: 0.14)
+            accentRing = Color(red: 234.0 / 255.0, green: 122.0 / 255.0, blue: 36.0 / 255.0, opacity: 0.12)
             green = Color(hex: 0x22C55E)
             greenSoft = Color(red: 34.0 / 255.0, green: 197.0 / 255.0, blue: 94.0 / 255.0, opacity: 0.10)
             primaryBg = Color(hex: 0x2E2A2E)
@@ -139,7 +139,7 @@ struct PopoverPalette {
             background = Color(hex: 0x24211E)
             stageCard = Color(hex: 0x24211E)
             stage = Color(hex: 0x2F2B27)
-            panel = Color(hex: 0x2F2B27)
+            panel = Color(hex: 0x2A2623)
             groupBg = Color(hex: 0x2F2B27)
             footer = Color(hex: 0x1E1B18)
             card = Color(hex: 0x2F2B27)
@@ -187,6 +187,74 @@ struct PopoverPalette {
             tooltipFg = Color(hex: 0x211E1B)
             rangeEnd = Color(hex: 0xCFC7BC)
         }
+    }
+
+    /// Inset top highlight (`--inset-hi`) from the prototype.
+    var insetHi: Color {
+        isDark
+            ? Color(red: 1, green: 246.0 / 255.0, blue: 235.0 / 255.0, opacity: 0.07)
+            : Color.white.opacity(0.86)
+    }
+
+    /// Raised control surface (restore/reset/footer buttons).
+    var raisedBg: Color {
+        isDark ? Color(hex: 0x37322D) : card
+    }
+
+    var raisedHoverBg: Color {
+        isDark ? Color(hex: 0x423C36) : card
+    }
+}
+
+/// Warm ink and clay shadow colors shared by the popover surfaces.
+enum PopoverInk {
+    static let ink = Color(red: 24.0 / 255.0, green: 20.0 / 255.0, blue: 16.0 / 255.0)
+    static let brown = Color(red: 60.0 / 255.0, green: 38.0 / 255.0, blue: 18.0 / 255.0)
+    static let disc = Color(red: 70.0 / 255.0, green: 44.0 / 255.0, blue: 16.0 / 255.0)
+    static let preview = Color(red: 74.0 / 255.0, green: 44.0 / 255.0, blue: 14.0 / 255.0)
+    static let deep = Color(red: 20.0 / 255.0, green: 16.0 / 255.0, blue: 12.0 / 255.0)
+    static let arrow = Color(red: 30.0 / 255.0, green: 22.0 / 255.0, blue: 14.0 / 255.0)
+    static let thumb = Color(red: 40.0 / 255.0, green: 25.0 / 255.0, blue: 10.0 / 255.0)
+}
+
+extension View {
+    /// Emulates `inset 0 1px 0` / top inner shadow by stroking the top edge
+    /// inside the shape and fading it out toward the middle.
+    func topInnerStroke<S: InsettableShape>(
+        _ shape: S,
+        color: Color,
+        lineWidth: CGFloat = 1
+    ) -> some View {
+        overlay(
+            shape
+                .inset(by: lineWidth / 2)
+                .stroke(
+                    LinearGradient(
+                        stops: [
+                            .init(color: color, location: 0),
+                            .init(color: color.opacity(0), location: 0.55)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: lineWidth
+                )
+                .allowsHitTesting(false)
+        )
+    }
+}
+
+/// Plain button style with the prototype's press scale/translate feedback.
+struct PressScaleButtonStyle: ButtonStyle {
+    var scale: CGFloat = 0.96
+    var pressedOffsetY: CGFloat = 0
+    var isEnabled: Bool = true
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(isEnabled && configuration.isPressed ? scale : 1)
+            .offset(y: isEnabled && configuration.isPressed ? pressedOffsetY : 0)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 

@@ -82,6 +82,25 @@ impl PreviewState {
     }
 }
 
+/// Whether the preview-stage animation timer should be running. Hiding or
+/// collapsing the panel, leaving the Main view, switching away from `wait`,
+/// restoring the system cursor (`paw_active == false`), or having no decoded
+/// wait frames all stop it. `paw_active` is the positive `SessionState.active`
+/// sense: true while the paw theme replaces the system cursor.
+pub fn should_run_preview_animation(
+    panel_visible: bool,
+    view: View,
+    preview: PreviewState,
+    paw_active: bool,
+    has_wait_animation: bool,
+) -> bool {
+    panel_visible
+        && view == View::Main
+        && paw_active
+        && preview == PreviewState::Wait
+        && has_wait_animation
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum UpdateUi {
     Idle,
@@ -941,5 +960,75 @@ mod tests {
             hover_hit(View::Main, old_update.x + 5.0, old_update.y + 5.0, 8, &ui),
             Hit::None
         );
+    }
+
+    #[test]
+    fn preview_animation_timer_runs_only_while_wait_is_visible_in_main_view() {
+        assert!(should_run_preview_animation(
+            true,
+            View::Main,
+            PreviewState::Wait,
+            true,
+            true
+        ));
+        // Hidden/collapsed panel releases the wait cache and stops the timer.
+        assert!(!should_run_preview_animation(
+            false,
+            View::Main,
+            PreviewState::Wait,
+            true,
+            true
+        ));
+        // Settings view, another preview state, system mode, or no frames stop it.
+        assert!(!should_run_preview_animation(
+            true,
+            View::Settings,
+            PreviewState::Wait,
+            true,
+            true
+        ));
+        assert!(!should_run_preview_animation(
+            true,
+            View::Main,
+            PreviewState::Link,
+            true,
+            true
+        ));
+        assert!(!should_run_preview_animation(
+            true,
+            View::Main,
+            PreviewState::Wait,
+            false,
+            true
+        ));
+        assert!(!should_run_preview_animation(
+            true,
+            View::Main,
+            PreviewState::Wait,
+            true,
+            false
+        ));
+    }
+
+    #[test]
+    fn preview_animation_runs_when_session_active_and_stops_for_system_cursor() {
+        let paw_session = SessionState::new(true, Some("orange".into()), false);
+        let system_session = SessionState::new(false, None, false);
+        // Regression: the call site must pass `session.active` directly (paw
+        // active) rather than inverting it into the old `system_active` sense.
+        assert!(should_run_preview_animation(
+            true,
+            View::Main,
+            PreviewState::Wait,
+            paw_session.active,
+            true
+        ));
+        assert!(!should_run_preview_animation(
+            true,
+            View::Main,
+            PreviewState::Wait,
+            system_session.active,
+            true
+        ));
     }
 }

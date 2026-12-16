@@ -47,6 +47,11 @@ struct LoadedPreviewImage {
     let offset: OpticalCenterOffset
 }
 
+struct LoadedPreviewAnimation {
+    let frames: [LoadedPreviewImage]
+    let frameDuration: TimeInterval
+}
+
 enum PreviewImageLoader {
     static func loadImage(url: URL, maxPixel: Int) -> LoadedPreviewImage? {
         guard let source = CGImageSourceCreateWithURL(
@@ -75,6 +80,39 @@ enum PreviewImageLoader {
     ) -> LoadedPreviewImage? {
         guard let url = entry.previewImageURL(fileManager: fileManager) else { return nil }
         return loadImage(url: url, maxPixel: 128)
+    }
+
+    /// All frames of the `wait` animation (sharp @5x preferred), with the
+    /// per-frame time from paw.json. Nil when the theme's wait is a still image.
+    static func loadWaitAnimation(
+        directory: URL,
+        fileManager: FileManager = .default
+    ) -> LoadedPreviewAnimation? {
+        guard let data = try? Data(contentsOf: directory.appendingPathComponent("paw.json")),
+              let settings = CursorPreviewAnimation.waitSettings(manifestData: data) else { return nil }
+        var frames: [LoadedPreviewImage] = []
+        for index in 1...settings.frameCount {
+            let base = "wait-" + String(format: "%02d", index)
+            var loaded: LoadedPreviewImage?
+            for suffix in ["@5x.png", "@2x.png", "@1x.png", "@10x.png"] {
+                let url = directory.appendingPathComponent(base + suffix, isDirectory: false)
+                if fileManager.fileExists(atPath: url.path),
+                   let image = loadImage(url: url, maxPixel: 160) {
+                    loaded = image
+                    break
+                }
+            }
+            guard let loaded else { return nil }
+            frames.append(loaded)
+        }
+        // One offset for the whole loop from the union bounding box of all
+        // frames, so the paw does not jitter and a corner-only first frame
+        // cannot push the animation toward the bottom-right.
+        let fixed = OpticalCenterScanner.unionOffset(frames.map(\.offset))
+        return LoadedPreviewAnimation(
+            frames: frames.map { LoadedPreviewImage(image: $0.image, offset: fixed) },
+            frameDuration: settings.frameDuration
+        )
     }
 
     static func loadPreview(
@@ -144,7 +182,6 @@ struct PawMarkCanvas: View {
             }
         }
         .frame(width: size, height: size)
-        .shadow(color: Color.black.opacity(0.12), radius: size * 0.035, x: 0, y: size * 0.025)
     }
 }
 
@@ -161,50 +198,37 @@ struct PawLogoView: View {
                     BrandSquircleShape()
                         .stroke(Color.black.opacity(0.07), lineWidth: max(0.7, size * 1.2 / 64.0))
                 )
-                .shadow(color: Color.black.opacity(0.13), radius: size * 0.07, x: 0, y: size * 0.045)
             PawMarkCanvas(size: size)
         }
         .frame(width: size, height: size)
+        .shadow(color: Color.black.opacity(0.09), radius: 12, x: 0, y: 4)
     }
 }
 
-/// Classic macOS black arrow with a white border, optically centred.
-struct SystemCursorArrowView: View {
+/// Platform mark shown in the preview disc while the system cursor is active.
+/// macOS uses the native Apple logo, strictly centred and tinted for the
+/// current appearance (charcoal in light, warm ivory in dark).
+struct SystemPlatformIconView: View {
     let size: CGFloat
+    let color: Color
     let isDark: Bool
 
     var body: some View {
-        Canvas { context, canvasSize in
-            let source = CGRect(x: 7, y: 2.5, width: 17.7, height: 26.2)
-            let scale = min(canvasSize.width / source.width, canvasSize.height / source.height)
-            let tx = canvasSize.width / 2 - source.midX * scale
-            let ty = canvasSize.height / 2 - source.midY * scale
-            let transform = CGAffineTransform(translationX: tx, y: ty).scaledBy(x: scale, y: scale)
-            let raw = CGMutablePath()
-            raw.move(to: CGPoint(x: 8, y: 3.5))
-            raw.addLine(to: CGPoint(x: 8, y: 24.4))
-            raw.addLine(to: CGPoint(x: 13.1, y: 19.6))
-            raw.addLine(to: CGPoint(x: 16.6, y: 27.7))
-            raw.addLine(to: CGPoint(x: 19.9, y: 26.3))
-            raw.addLine(to: CGPoint(x: 16.5, y: 18.3))
-            raw.addLine(to: CGPoint(x: 23.7, y: 18.3))
-            raw.closeSubpath()
-            var transformCopy = transform
-            let mapped = Path(raw.copy(using: &transformCopy) ?? raw)
-            context.stroke(
-                mapped,
-                with: .color(.white),
-                style: StrokeStyle(lineWidth: 2 * scale, lineJoin: .round)
+        Image(systemName: "apple.logo")
+            .resizable()
+            .interpolation(.high)
+            .aspectRatio(contentMode: .fit)
+            .frame(width: size, height: size)
+            // The glyph includes the top leaf; nudge up 1 pt so the apple body
+            // (rather than the leaf) sits at the disc's geometric centre.
+            .offset(y: -1)
+            .foregroundStyle(color)
+            .shadow(
+                color: isDark ? Color.black.opacity(0.40) : PopoverInk.arrow.opacity(0.16),
+                radius: 6,
+                x: 0,
+                y: 4
             )
-            context.fill(mapped, with: .color(Color(hex: 0x141216)))
-        }
-        .frame(width: size, height: size)
-        .shadow(
-            color: isDark ? Color.black.opacity(0.45) : Color.black.opacity(0.22),
-            radius: size * 0.09,
-            x: 0,
-            y: size * 0.075
-        )
     }
 }
 

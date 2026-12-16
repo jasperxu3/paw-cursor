@@ -13,6 +13,15 @@ public struct CursorRestoration {
         }
 
         public var verified: Bool { readBackError == nil }
+
+        /// A slot failed if writing or read-back verification reported an error.
+        public var failed: Bool { !verified || writeError != nil }
+    }
+
+    /// Only the slots that failed; restored slots with clean read-back are
+    /// omitted so error messages never hide the real failure behind successes.
+    public static func failures(from results: [Result]) -> [Result] {
+        results.filter(\.failed)
     }
 
     public static func run(

@@ -195,6 +195,53 @@ pub fn load_theme_preview(theme: &Theme, preview_state: &str, max_dimension: u32
     decode_preview_png(&png, max_dimension)
 }
 
+/// The looping `wait` animation for the preview stage: every frame decoded
+/// to a small RGBA buffer. All frames share the first frame's optical offset
+/// so the paw does not jitter while the loop plays.
+#[derive(Debug, Clone)]
+pub struct WaitAnimation {
+    /// Seconds each frame is shown (31.25 ms for the finished chain).
+    pub frame_duration: f64,
+    pub frames: Vec<PreviewImage>,
+}
+
+impl WaitAnimation {
+    /// Index of the frame shown `elapsed_ms` after the loop started.
+    pub fn frame_index(&self, elapsed_ms: u64) -> usize {
+        let count = self.frames.len() as u64;
+        let step_ms = (self.frame_duration * 1000.0).round() as u64;
+        if count <= 1 || step_ms == 0 {
+            return 0;
+        }
+        ((elapsed_ms / step_ms) % count) as usize
+    }
+
+    pub fn frame_at(&self, elapsed_ms: u64) -> &PreviewImage {
+        &self.frames[self.frame_index(elapsed_ms)]
+    }
+}
+
+/// Decode all `wait` frames of a theme for the preview stage. `None` when the
+/// theme's wait is a single still image (or falls back to `arrow`).
+pub fn load_theme_wait_animation(theme: &Theme, max_dimension: u32) -> Result<Option<WaitAnimation>> {
+    let resolved = theme.resolve_state("wait")?;
+    if resolved.source_state != "wait" || resolved.frames.len() < 2 || resolved.frame_duration <= 0.0 {
+        return Ok(None);
+    }
+    let mut frames = Vec::with_capacity(resolved.frames.len());
+    for bytes in &resolved.frames {
+        frames.push(decode_preview_png(bytes, max_dimension)?);
+    }
+    let optical = frames[0].optical;
+    for frame in &mut frames {
+        frame.optical = optical;
+    }
+    Ok(Some(WaitAnimation {
+        frame_duration: resolved.frame_duration,
+        frames,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -284,5 +331,31 @@ mod tests {
             assert_eq!(preview.source_width, if state == "wait" { 64 } else { 160 });
         }
         assert!(load_theme_preview(&theme, "bogus", 64).is_err());
+    }
+
+    #[test]
+    fn builtin_wait_animation_has_126_frames_at_31_25ms() {
+        for theme in Theme::builtin_themes().unwrap() {
+            let animation = load_theme_wait_animation(&theme, 96).unwrap().unwrap();
+            assert_eq!(animation.frames.len(), 126, "{}", theme.id);
+            assert!((animation.frame_duration - 0.03125).abs() < 1e-9, "{}", theme.id);
+            let first = animation.frames[0].optical;
+            assert!(animation.frames.iter().all(|frame| frame.optical == first));
+        }
+    }
+
+    #[test]
+    fn wait_animation_frame_index_loops_every_31_25_ms() {
+        let theme = orange();
+        let animation = load_theme_wait_animation(&theme, 32).unwrap().unwrap();
+        // The preview stage quantizes the 31.25 ms frame step to whole ms (31).
+        let step = (animation.frame_duration * 1000.0).round() as u64;
+        assert_eq!(step, 31);
+        assert_eq!(animation.frame_index(0), 0);
+        assert_eq!(animation.frame_index(step - 1), 0);
+        assert_eq!(animation.frame_index(step), 1);
+        assert_eq!(animation.frame_index(step * 125), 125);
+        assert_eq!(animation.frame_index(step * 126), 0);
+        assert_eq!(animation.frame_at(step * 126 + 50).source_width, animation.frames[1].source_width);
     }
 }

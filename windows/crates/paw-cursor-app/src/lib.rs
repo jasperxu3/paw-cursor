@@ -3,6 +3,7 @@
 
 pub mod op_events;
 pub mod palette;
+pub mod preview_center;
 pub mod ui;
 
 #[cfg(windows)]

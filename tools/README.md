@@ -35,9 +35,17 @@ tools/.venv/bin/python -m unittest discover -s tools/tests -v
 生成后脚本会自动校验：`.cape` 文件夹结构、Mousecape plist 字段与帧条带尺寸、CUR/ANI
 文件头和帧数、每档热点、`install.inf` 引用，以及体积上限。
 
-体积校验按单份输出分别计算：Mac `.cape` 文件夹、Mousecape `.mousecape.cape` 文件和
-Windows 文件夹各自不超过 1 MiB（22 状态 + 24 帧 `wait` 同时产出三份副本时，三者合计
-会超过 1 MiB，因此不再限制总和）。Mousecape 帧条带 PNG 使用优化压缩。
+体积校验：Mac `.cape` 文件夹、Mousecape `.mousecape.cape` 文件和 Windows 文件夹单份各自不超过
+10 MiB，同一套图三份输出合计不超过 20 MiB（实测 `orange` Mac `.cape` 约 1.49 MB、三份总和约
+3.07 MB，各皮肤均大幅缩小）。单套皮肤 `paw.json` 的动画帧数上限 `MAX_FRAMES = 24`（与 macOS
+一致），内置 8 套皮肤各有本猫 24 帧 `wait` 单猫踩印循环，每帧 52 ms，带 `@1x/@2x/@5x/@10x`
+四档共 96 张 PNG，8 套互不相同；25 帧会被拒绝。Mousecape 帧条带 PNG 使用优化压缩。
+
+Mac 端直接原生注册每套皮肤自己的 24 帧 `wait`（`@10x` 竖拼高 `320×24 = 7680 px`，低于
+24576 px 上限），无后台分段轮换；`.mousecape.cape` 同样含完整 24 帧垂直条带。Windows 内置版本的
+126 帧 6 猫接力 `wait` 不来自这里的单套皮肤输出，而由 `windows/crates/paw-cursor-core/build.rs`
+直接从仓库 `art/wait-chain/`（`wait-01..126@2x.png` + `meta.json`）嵌入唯一一份；`tools/build_assets.py`
+按输入 `paw.json` 的帧数导出一套皮肤的 Windows `.ani`（内置皮肤目录为 24 帧）。
 
 ## Windows 文件来源
 

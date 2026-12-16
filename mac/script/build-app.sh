@@ -48,8 +48,9 @@ for THEME in "${RECOMMENDED_THEMES[@]}"; do
     fi
     THEME_DEST="$THEMES_DIR/$THEME.cape"
     mkdir -p "$THEME_DEST"
-    cp "$THEME_SOURCE/paw.json" "$THEME_DEST/paw.json"
-    find "$THEME_SOURCE" -maxdepth 1 -type f -name '*.png' -exec cp {} "$THEME_DEST/" \;
+    # Every skin now has its own 24-frame single-cat wait loop, so each .cape
+    # carries all of its non-SVG files (paw.json + PNGs) directly.
+    find "$THEME_SOURCE" -maxdepth 1 -type f ! -name '*.svg' -exec cp {} "$THEME_DEST/" \;
     THEME_COUNT=$((THEME_COUNT + 1))
 done
 if [ "$THEME_COUNT" -eq 0 ]; then
@@ -98,9 +99,9 @@ codesign --verify --deep --strict "$APP"
 ditto -c -k --keepParent "$APP" "$ZIP"
 
 SIZE="$(stat -f%z "$ZIP")"
-LIMIT=$((12 * 1024 * 1024))
+LIMIT=$((16 * 1024 * 1024))
 if [ "$SIZE" -gt "$LIMIT" ]; then
-    echo "压缩包超过 12 MB：$SIZE 字节" >&2
+    echo "压缩包超过 16 MB：$SIZE 字节" >&2
     exit 1
 fi
 

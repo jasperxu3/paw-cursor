@@ -94,4 +94,55 @@ public enum OpticalCenterScanner {
             foundContent: true
         )
     }
+
+    /// Union of several per-frame offsets into one stable optical-centering
+    /// offset. Each offset's bounding box is normalized to its canvas, so the
+    /// union spans the visible content across every animation frame. Empty
+    /// frames are ignored; an all-empty list returns `.zero`.
+    public static func unionOffset(_ offsets: [OpticalCenterOffset]) -> OpticalCenterOffset {
+        var minX = 1.0
+        var minY = 1.0
+        var maxX = 0.0
+        var maxY = 0.0
+        var found = false
+        for offset in offsets where offset.foundContent {
+            let cx = 0.5 + offset.dx
+            let cy = 0.5 + offset.dy
+            let halfWidth = offset.contentWidth / 2.0
+            let halfHeight = offset.contentHeight / 2.0
+            let frameMinX = cx - halfWidth
+            let frameMaxX = cx + halfWidth
+            let frameMinY = cy - halfHeight
+            let frameMaxY = cy + halfHeight
+            if !found {
+                minX = frameMinX
+                maxX = frameMaxX
+                minY = frameMinY
+                maxY = frameMaxY
+                found = true
+            } else {
+                minX = min(minX, frameMinX)
+                maxX = max(maxX, frameMaxX)
+                minY = min(minY, frameMinY)
+                maxY = max(maxY, frameMaxY)
+            }
+        }
+        guard found else { return .zero }
+        let cx = (minX + maxX) / 2.0
+        let cy = (minY + maxY) / 2.0
+        return OpticalCenterOffset(
+            dx: cx - 0.5,
+            dy: cy - 0.5,
+            contentWidth: maxX - minX,
+            contentHeight: maxY - minY,
+            foundContent: true
+        )
+    }
+
+    /// Scans every frame and returns one union-bounding-box offset for the
+    /// whole animation, so a first frame showing only a corner tip cannot push
+    /// the loop far off-centre.
+    public static func offset(for images: [CGImage]) -> OpticalCenterOffset {
+        unionOffset(images.map { offset(for: $0) })
+    }
 }

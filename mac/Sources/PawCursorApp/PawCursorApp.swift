@@ -39,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var server: WindowServer?
     private var keeper: CursorKeeper?
     private var startupController: StartupController?
+    private var isTerminating = false
     private var sliderDebouncer: CursorDebouncer!
     private var eventMerger: CursorEventMerger!
     private var updateCheckGeneration = 0
@@ -69,7 +70,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }) { [weak self] event in
             self?.performReapplyEvent(event)
         }
-
         model.appearanceMode = prefs.appearanceMode
         model.language = prefs.language
         model.updateChannel = prefs.updateChannel
@@ -107,6 +107,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         return { work.cancel() }
     }
 
+    private func loadTheme(for entry: CursorThemeCatalog.Entry) throws -> CursorTheme {
+        try CursorTheme(directory: entry.directory)
+    }
+
+    private func refreshPreviewCache() {
+        switch CursorPreviewCachePolicy.action(
+            popoverShown: popover.isShown,
+            hasActiveTheme: activeEntry != nil
+        ) {
+        case .load:
+            loadActivePreviews()
+        case .clear:
+            model.clearPreviewCache()
+        }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         keeper = CursorKeeper { [weak self] in
             guard let self else { return }
@@ -130,6 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        isTerminating = true
         let state = currentState()
         let transition = CursorStatePolicy.transition(
             state,
@@ -167,6 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.delegate = self
         popover.behavior = .transient
         popover.animates = false
+        popover.appearance = NSAppearance(named: model.appearanceMode == .dark ? .darkAqua : .aqua)
         popover.contentSize = NSSize(width: PopoverMetrics.width, height: PopoverMetrics.totalHeight)
         statusItem = item
         updateStatusIcon()
@@ -193,6 +211,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             name: NSWorkspace.screensDidWakeNotification, object: nil
         )
         workspaceCenter.addObserver(
+            self, selector: #selector(systemWillSleep(_:)),
+            name: NSWorkspace.willSleepNotification, object: nil
+        )
+        workspaceCenter.addObserver(
+            self, selector: #selector(screensDidSleep(_:)),
+            name: NSWorkspace.screensDidSleepNotification, object: nil
+        )
+        workspaceCenter.addObserver(
+            self, selector: #selector(sessionDidResignActive(_:)),
+            name: NSWorkspace.sessionDidResignActiveNotification, object: nil
+        )
+        workspaceCenter.addObserver(
             self, selector: #selector(sessionBecameActive(_:)),
             name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil
         )
@@ -208,6 +238,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     @objc private func sessionBecameActive(_ notification: Notification) {
         eventMerger.submit(.sessionBecameActive)
+    }
+
+    @objc private func systemWillSleep(_ notification: Notification) {
+        eventMerger?.cancel()
+    }
+
+    @objc private func screensDidSleep(_ notification: Notification) {
+        eventMerger?.cancel()
+    }
+
+    @objc private func sessionDidResignActive(_ notification: Notification) {
+        eventMerger?.cancel()
     }
 
     private func performReapplyEvent(_ event: CursorReapplyEvent) {
@@ -226,15 +268,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             throw WindowServerError("没有选中的猫爪")
         }
         do {
+            let theme = try loadTheme(for: entry)
             try autoreleasepool {
-                let theme = try CursorTheme(directory: entry.directory)
                 try windowServer().apply(theme, scale: cursorScale)
             }
             hasActiveSession = WindowServer.hasActiveSession(at: sessionURL)
             model.dismissBanner()
             refreshModel()
             updateStatusIcon()
-            loadActivePreviews()
+            refreshPreviewCache()
         } catch {
             hasActiveSession = WindowServer.hasActiveSession(at: sessionURL)
             refreshModel()
@@ -288,19 +330,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let saved = preferences.selectedThemeID
         if let saved, let entry = entries.first(where: { $0.id == saved }) {
             var desktop: DesktopCursorState = .unknown
-            autoreleasepool {
-                do {
-                    let theme = try CursorTheme(directory: entry.directory)
-                    if try windowServer().isApplied(theme, scale: cursorScale) {
-                        desktop = .matchesSavedTheme
-                    } else if try windowServer().desktopShowsSystemCursor() {
-                        desktop = .systemDefault
-                    } else {
-                        desktop = .unknown
-                    }
-                } catch {
-                    NSLog("PawCursor: 检测已保存的猫爪失败：%@", error.localizedDescription)
+            var loadedTheme: CursorTheme?
+            do {
+                let theme = try loadTheme(for: entry)
+                loadedTheme = theme
+                if try windowServer().isApplied(theme, scale: cursorScale) {
+                    desktop = .matchesSavedTheme
+                } else if try windowServer().desktopShowsSystemCursor() {
+                    desktop = .systemDefault
+                } else {
+                    desktop = .unknown
                 }
+            } catch {
+                NSLog("PawCursor: 检测已保存的猫爪失败：%@", error.localizedDescription)
             }
             let state = CursorState(
                 selectedThemeID: saved,
@@ -313,10 +355,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             )
             switch transition.action {
             case .adoptAppliedTheme:
+                guard loadedTheme != nil else { break }
                 activeEntry = entry
                 keeper?.activate(themeID: entry.id)
+                refreshPreviewCache()
             case .refreshSystemBackupThenReapply, .reapplyTheme:
-                apply(entry, showErrors: false)
+                apply(entry, showErrors: false, preloadedTheme: loadedTheme)
             default:
                 break
             }
@@ -326,7 +370,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             NSLog("PawCursor: 找不到已保存的猫爪 %@", saved)
         }
         hasActiveSession = WindowServer.hasActiveSession(at: sessionURL)
-        loadActivePreviews()
+        refreshPreviewCache()
         refreshModel()
         updateStatusIcon()
     }
@@ -356,6 +400,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func loadActivePreviews() {
         guard let entry = activeEntry else {
             model.previewImages = [:]
+            model.waitAnimation = nil
             model.previewState = .arrow
             return
         }
@@ -373,6 +418,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 }
             }
             model.previewImages = loaded
+            model.waitAnimation = PreviewImageLoader.loadWaitAnimation(
+                directory: entry.directory, fileManager: fileManager
+            )
         }
     }
 
@@ -448,6 +496,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         NSApp.activate(ignoringOtherApps: true)
         let controller = NSHostingController(rootView: PopoverView(model: model))
         controller.view.appearance = NSAppearance(named: model.appearanceMode == .dark ? .darkAqua : .aqua)
+        popover.appearance = NSAppearance(named: model.appearanceMode == .dark ? .darkAqua : .aqua)
         popover.contentViewController = controller
         popover.contentSize = NSSize(width: PopoverMetrics.width, height: PopoverMetrics.totalHeight)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
@@ -458,7 +507,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             guard let self, self.popover.isShown else { return }
             self.reloadEntries()
             self.hasActiveSession = WindowServer.hasActiveSession(at: self.sessionURL)
-            self.loadActivePreviews()
+            self.refreshPreviewCache()
             self.refreshModel()
         }
     }
@@ -489,8 +538,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func popoverDidClose(_ notification: Notification) {
         removeGlobalClickMonitor()
-        popover.contentViewController = nil
         model.clearTransientState()
+        popover.contentViewController = nil
     }
 
     private func selectTheme(id: String) {
@@ -502,34 +551,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         apply(entry, showErrors: true)
     }
 
-    private func apply(_ entry: CursorThemeCatalog.Entry, showErrors: Bool) {
-        autoreleasepool {
-            do {
-                let theme = try CursorTheme(directory: entry.directory)
-                try windowServer().apply(theme, scale: cursorScale)
-                activeEntry = entry
-                keeper?.activate(themeID: entry.id)
-                preferences.selectedThemeID = entry.id
-                hasActiveSession = WindowServer.hasActiveSession(at: sessionURL)
-                model.dismissBanner()
-                loadActivePreviews()
-                refreshModel()
-                updateStatusIcon()
-                updatePopoverAppearance()
-            } catch {
-                if showErrors {
-                    let name = model.itemName(
-                        PopoverModel.ThemeItem(id: entry.id, fallbackName: entry.name, image: nil, offset: .zero),
-                        strings: model.strings
-                    )
-                    reportError(errorTitle(zh: "换上 \(name) 失败", en: "Failed to apply \(name)"), error)
-                } else {
-                    NSLog("PawCursor: 换上 %@ 失败：%@", entry.name, error.localizedDescription)
-                }
-                hasActiveSession = WindowServer.hasActiveSession(at: sessionURL)
-                refreshModel()
-                updateStatusIcon()
+    private func apply(
+        _ entry: CursorThemeCatalog.Entry,
+        showErrors: Bool,
+        preloadedTheme: CursorTheme? = nil
+    ) {
+        do {
+            let theme: CursorTheme
+            if let preloadedTheme {
+                theme = preloadedTheme
+            } else {
+                theme = try loadTheme(for: entry)
             }
+            try autoreleasepool {
+                try windowServer().apply(theme, scale: cursorScale)
+            }
+            activeEntry = entry
+            keeper?.activate(themeID: entry.id)
+            preferences.selectedThemeID = entry.id
+            hasActiveSession = WindowServer.hasActiveSession(at: sessionURL)
+            model.dismissBanner()
+            refreshPreviewCache()
+            refreshModel()
+            updateStatusIcon()
+            updatePopoverAppearance()
+        } catch {
+            if showErrors {
+                let name = model.itemName(
+                    PopoverModel.ThemeItem(id: entry.id, fallbackName: entry.name, image: nil, offset: .zero),
+                    strings: model.strings
+                )
+                reportError(errorTitle(zh: "换上 \(name) 失败", en: "Failed to apply \(name)"), error)
+            } else {
+                NSLog("PawCursor: 换上 %@ 失败：%@", entry.name, error.localizedDescription)
+            }
+            hasActiveSession = WindowServer.hasActiveSession(at: sessionURL)
+            refreshModel()
+            updateStatusIcon()
         }
     }
 
@@ -549,20 +607,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func applyPendingScale() {
         guard let entry = activeEntry else { return }
-        autoreleasepool {
-            do {
-                let theme = try CursorTheme(directory: entry.directory)
+        do {
+            let theme = try loadTheme(for: entry)
+            try autoreleasepool {
                 try windowServer().apply(theme, scale: cursorScale)
-                hasActiveSession = WindowServer.hasActiveSession(at: sessionURL)
-                model.dismissBanner()
-                refreshModel()
-                updateStatusIcon()
-            } catch {
-                reportError(errorTitle(zh: "调整鼠标大小失败", en: "Failed to resize cursor"), error)
-                hasActiveSession = WindowServer.hasActiveSession(at: sessionURL)
-                refreshModel()
-                updateStatusIcon()
             }
+            hasActiveSession = WindowServer.hasActiveSession(at: sessionURL)
+            model.dismissBanner()
+            refreshModel()
+            updateStatusIcon()
+        } catch {
+            reportError(errorTitle(zh: "调整鼠标大小失败", en: "Failed to resize cursor"), error)
+            hasActiveSession = WindowServer.hasActiveSession(at: sessionURL)
+            refreshModel()
+            updateStatusIcon()
         }
     }
 
@@ -582,8 +640,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 preferences.selectedThemeID = nil
                 hasActiveSession = WindowServer.hasActiveSession(at: sessionURL)
                 model.dismissBanner()
-                model.previewImages = [:]
-                model.previewState = .arrow
+                model.clearPreviewCache()
                 refreshModel()
                 updateStatusIcon()
                 updatePopoverAppearance()
@@ -640,9 +697,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func updatePopoverAppearance() {
-        popover.contentViewController?.view.appearance = NSAppearance(
-            named: model.appearanceMode == .dark ? .darkAqua : .aqua
-        )
+        let appearance = NSAppearance(named: model.appearanceMode == .dark ? .darkAqua : .aqua)
+        popover.appearance = appearance
+        popover.contentViewController?.view.appearance = appearance
     }
 
     private func openUserPawsDirectory() {

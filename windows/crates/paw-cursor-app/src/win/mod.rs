@@ -43,6 +43,7 @@ const WINDOW_CLASS_TRAY: &str = "PawCursorTrayHost";
 const WINDOW_CLASS_PANEL: &str = "PawCursorPanel";
 const MUTEX_NAME: &str = "Local\\PawCursorSingleInstance";
 const TIMER_ID: usize = 1;
+const ANIM_TIMER_ID: usize = 2;
 const TRAY_ID: u32 = 1;
 const MENU_OPEN: usize = 1001;
 const MENU_RESTORE: usize = 1002;
@@ -169,9 +170,14 @@ pub struct App {
     events: Arc<Mutex<Vec<AppEvent>>>,
     pub autostart: bool,
     pub preview: Option<paw_cursor_core::PreviewImage>,
+    /// Looping `wait` frames for the preview stage (only loaded while "wait" is selected).
+    pub wait_anim: Option<paw_cursor_core::WaitAnimation>,
+    wait_anim_started: Instant,
     pub tiles: Vec<Option<paw_cursor_core::PreviewImage>>,
     pub active_theme_name: String,
     backbuffer: Option<BackBuffer>,
+    tick_timer_active: bool,
+    anim_timer_active: bool,
     pending_ops: PendingOps,
     update_inflight: bool,
     update_seq: u64,
@@ -311,9 +317,13 @@ impl App {
             events: Arc::new(Mutex::new(Vec::new())),
             autostart,
             preview: None,
+            wait_anim: None,
+            wait_anim_started: Instant::now(),
             tiles: Vec::new(),
             active_theme_name: active_name,
             backbuffer: None,
+            tick_timer_active: false,
+            anim_timer_active: false,
             pending_ops: PendingOps::default(),
             update_inflight: false,
             update_seq: 0,
@@ -325,12 +335,66 @@ impl App {
         self.config.language
     }
 
+    /// Milliseconds since the wait preview loop (re)started.
+    pub fn wait_anim_elapsed_ms(&self) -> u64 {
+        self.wait_anim_started.elapsed().as_millis() as u64
+    }
+
     fn invalidate(&self) {
         if !self.panel_hwnd.is_null() {
             unsafe {
                 InvalidateRect(self.panel_hwnd, null_mut(), 0);
             }
         }
+    }
+
+    fn panel_visible(&self) -> bool {
+        !self.panel_hwnd.is_null() && unsafe { IsWindowVisible(self.panel_hwnd) } != 0
+    }
+
+    fn start_tick_timer(&mut self) {
+        if self.tick_timer_active || self.host_hwnd.is_null() {
+            return;
+        }
+        if unsafe { SetTimer(self.host_hwnd, TIMER_ID, 30, None) } != 0 {
+            self.tick_timer_active = true;
+        }
+    }
+
+    fn sync_animation_timer(&mut self) {
+        let should_run = crate::ui::should_run_preview_animation(
+            self.panel_visible(),
+            self.ui.view,
+            self.ui.preview,
+            self.session.active, // paw_active: true while paw theme is enabled
+            self.wait_anim.is_some(),
+        );
+        if should_run && !self.anim_timer_active {
+            if self.host_hwnd.is_null() {
+                return;
+            }
+            if unsafe { SetTimer(self.host_hwnd, ANIM_TIMER_ID, 30, None) } != 0 {
+                self.anim_timer_active = true;
+            }
+        } else if !should_run && self.anim_timer_active {
+            if !self.host_hwnd.is_null() {
+                unsafe {
+                    KillTimer(self.host_hwnd, ANIM_TIMER_ID);
+                }
+            }
+            self.anim_timer_active = false;
+        }
+    }
+
+    fn stop_timers(&mut self) {
+        if !self.host_hwnd.is_null() {
+            unsafe {
+                KillTimer(self.host_hwnd, TIMER_ID);
+                KillTimer(self.host_hwnd, ANIM_TIMER_ID);
+            }
+        }
+        self.tick_timer_active = false;
+        self.anim_timer_active = false;
     }
 
     fn set_toast(&mut self, message: String) {
@@ -371,6 +435,8 @@ impl App {
 
     fn refresh_preview(&mut self) {
         self.preview = None;
+        self.wait_anim = None;
+        self.sync_animation_timer();
         if !self.session.active {
             return;
         }
@@ -380,6 +446,44 @@ impl App {
         if let Some(theme) = self.catalog.find(&id).cloned() {
             let state = self.ui.preview.key();
             self.preview = paw_cursor_core::load_theme_preview(&theme, state, 128).ok();
+            if self.ui.preview == PreviewState::Wait {
+                self.wait_anim = paw_cursor_core::load_theme_wait_animation(&theme, 128)
+                    .ok()
+                    .flatten();
+                if let Some(animation) = self.wait_anim.as_mut() {
+                    crate::preview_center::apply_union_optical_offset(&mut animation.frames);
+                }
+                self.wait_anim_started = Instant::now();
+            }
+        }
+        self.sync_animation_timer();
+    }
+
+    fn submit_scale_apply(&mut self, value: f64) {
+        self.config.cursor_scale = value;
+        self.save_config();
+        if !self.session.active {
+            return;
+        }
+        let Some(id) = self.session.selected_theme_id.clone() else {
+            return;
+        };
+        let Some(theme) = self.resolve_theme(&id) else {
+            return;
+        };
+        let ticket = self.op_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        if let Some(worker) = &self.worker {
+            worker.send(WorkerCmd::Apply {
+                ticket,
+                theme: Box::new(theme),
+                scale: CursorScale::new_clamped(value),
+            });
+        }
+    }
+
+    fn flush_pending_debounce(&mut self) {
+        if let Some(value) = self.debouncer.flush_now() {
+            self.submit_scale_apply(value);
         }
     }
 
@@ -456,6 +560,8 @@ impl App {
         self.save_config();
         self.active_theme_name.clear();
         self.preview = None;
+        self.wait_anim = None;
+        self.sync_animation_timer();
         if let Some(worker) = &self.worker {
             worker.send(WorkerCmd::Restore { ticket });
         }
@@ -606,22 +712,7 @@ impl App {
     fn on_timer(&mut self) {
         let now = now_ms();
         if let Some(value) = self.debouncer.poll(now) {
-            self.config.cursor_scale = value;
-            self.save_config();
-            if self.session.active {
-                if let Some(id) = self.session.selected_theme_id.clone() {
-                    if let Some(theme) = self.resolve_theme(&id) {
-                        let ticket = self.op_gen.fetch_add(1, Ordering::SeqCst) + 1;
-                        if let Some(worker) = &self.worker {
-                            worker.send(WorkerCmd::Apply {
-                                ticket,
-                                theme: Box::new(theme),
-                                scale: CursorScale::new_clamped(value),
-                            });
-                        }
-                    }
-                }
-            }
+            self.submit_scale_apply(value);
         }
         let mut repaint = false;
         if let Some(at) = self.popper_hide_at {
@@ -641,6 +732,13 @@ impl App {
             }
         }
         if repaint {
+            self.invalidate();
+        }
+    }
+
+    fn on_animation_timer(&mut self) {
+        self.sync_animation_timer();
+        if self.anim_timer_active {
             self.invalidate();
         }
     }
@@ -679,10 +777,8 @@ impl App {
     }
 
     fn cleanup(&mut self) {
+        self.stop_timers();
         unsafe {
-            if !self.host_hwnd.is_null() {
-                KillTimer(self.host_hwnd, TIMER_ID);
-            }
             if self.tray_added {
                 let mut nid: NOTIFYICONDATAW = zeroed();
                 nid.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
@@ -809,7 +905,9 @@ fn compute_placement(host_hwnd: HWND, panel_hwnd: HWND) -> PanelPlacement {
 fn apply_placement(placement: &PanelPlacement) {
     unsafe {
         if !placement.region.is_null() {
-            SetWindowRgn(placement.panel_hwnd, placement.region, 1);
+            if SetWindowRgn(placement.panel_hwnd, placement.region, 1) == 0 {
+                DeleteObject(placement.region);
+            }
         }
         if !placement.panel_hwnd.is_null() {
             SetWindowPos(
@@ -952,6 +1050,11 @@ fn show_panel(cell: &RefCell<App>) {
         UpdateWindow(panel_hwnd);
         SetForegroundWindow(panel_hwnd);
     }
+    {
+        let mut app = cell.borrow_mut();
+        app.start_tick_timer();
+        app.sync_animation_timer();
+    }
     update_tray_icon(cell);
 }
 
@@ -960,6 +1063,8 @@ fn hide_panel(cell: &RefCell<App>, auto: bool) {
         let mut app = cell.borrow_mut();
         let hwnd = app.panel_hwnd;
         let release = app.press.is_some();
+        app.flush_pending_debounce();
+        app.stop_timers();
         app.press = None;
         app.down_hit = Hit::None;
         app.ui.hide_system_caches();
@@ -968,6 +1073,7 @@ fn hide_panel(cell: &RefCell<App>, auto: bool) {
         app.ui.banner_error = None;
         app.backbuffer = None;
         app.preview = None;
+        app.wait_anim = None;
         app.tiles.clear();
         app.catalog = ThemeCatalog {
             themes: Vec::new(),
@@ -1306,6 +1412,7 @@ fn execute_click(cell: &RefCell<App>, hit: Hit) {
         Hit::FooterSettings => {
             let mut app = cell.borrow_mut();
             app.ui.toggle_settings();
+            app.sync_animation_timer();
             app.invalidate();
         }
         Hit::LaunchSwitch => {
@@ -1382,7 +1489,9 @@ fn on_dpi_changed(cell: &RefCell<App>, dpi: u32) {
     };
     unsafe {
         if !region.is_null() {
-            SetWindowRgn(panel_hwnd, region, 1);
+            if SetWindowRgn(panel_hwnd, region, 1) == 0 {
+                DeleteObject(region);
+            }
         }
         if !panel_hwnd.is_null() {
             SetWindowPos(
@@ -1666,6 +1775,11 @@ unsafe extern "system" fn host_wndproc(
                     return DefWindowProcW(hwnd, msg, wparam, lparam);
                 };
                 app.on_timer();
+            } else if wparam == ANIM_TIMER_ID {
+                let Ok(mut app) = cell.try_borrow_mut() else {
+                    return DefWindowProcW(hwnd, msg, wparam, lparam);
+                };
+                app.on_animation_timer();
             }
             0
         }
@@ -1963,10 +2077,6 @@ pub fn run() {
     // Silent background check once on startup: only a confirmed newer version
     // will surface the footer update icon; no toast/banner on up-to-date/fail.
     start_update_check(cell, true);
-    unsafe {
-        SetTimer(host_hwnd, TIMER_ID, 30, None);
-    }
-
     let mut msg: MSG = unsafe { zeroed() };
     loop {
         let get = unsafe { GetMessageW(&mut msg, null_mut(), 0, 0) };

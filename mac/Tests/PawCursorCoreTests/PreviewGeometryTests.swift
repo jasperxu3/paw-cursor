@@ -54,6 +54,69 @@ final class PreviewGeometryTests: XCTestCase {
         XCTAssertEqual(OpticalCenterScanner.offset(for: empty), .zero)
     }
 
+    func testUnionOffsetAcrossFramesAvoidsFirstFrameCornerBias() {
+        // First frame only has a corner tip in the top-left; the rest of the
+        // animation fills the opposite corner. Using frame 1 alone pushes the
+        // preview far toward the bottom-right, while the union bbox centres it.
+        let topLeft = makeRGBAImage(
+            width: 100, height: 100,
+            opaque: CGRect(x: 0, y: 0, width: 10, height: 10),
+            alpha: 255
+        )
+        let bottomRight = makeRGBAImage(
+            width: 100, height: 100,
+            opaque: CGRect(x: 90, y: 90, width: 10, height: 10),
+            alpha: 255
+        )
+        let first = OpticalCenterScanner.offset(for: topLeft)
+        XCTAssertEqual(first.dx, -0.45, accuracy: 0.0001)
+        XCTAssertEqual(first.dy, -0.45, accuracy: 0.0001)
+        XCTAssertGreaterThan(first.compensationX, 0.4)
+        XCTAssertGreaterThan(first.compensationY, 0.4)
+
+        let union = OpticalCenterScanner.unionOffset([first, OpticalCenterScanner.offset(for: bottomRight)])
+        XCTAssertTrue(union.foundContent)
+        XCTAssertEqual(union.dx, 0, accuracy: 0.0001)
+        XCTAssertEqual(union.dy, 0, accuracy: 0.0001)
+        XCTAssertEqual(union.contentWidth, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(union.contentHeight, 1.0, accuracy: 0.0001)
+        XCTAssertLessThan(abs(union.compensationX), abs(first.compensationX))
+        XCTAssertLessThan(abs(union.compensationY), abs(first.compensationY))
+
+        // Empty frames are ignored, and an all-empty list has no content.
+        let empty = OpticalCenterScanner.offset(for: makeRGBAImage(width: 100, height: 100, opaque: .zero, alpha: 0))
+        XCTAssertEqual(OpticalCenterScanner.unionOffset([.zero]).foundContent, false)
+        XCTAssertEqual(OpticalCenterScanner.unionOffset([]), .zero)
+        let withEmpty = OpticalCenterScanner.unionOffset([first, empty, OpticalCenterScanner.offset(for: bottomRight)])
+        XCTAssertEqual(withEmpty.dx, union.dx, accuracy: 0.0001)
+        XCTAssertEqual(withEmpty.dy, union.dy, accuracy: 0.0001)
+    }
+
+    func testWaitAnimationUnionOffsetIsNearZeroAndMatchesStampFrame() throws {
+        var frames: [CGImage] = []
+        for index in 1...24 {
+            frames.append(try loadImage(relativePath: String(format: "art/orange/wait-%02d@5x.png", index)))
+        }
+        let frameOffsets = frames.map { OpticalCenterScanner.offset(for: $0) }
+        let union = OpticalCenterScanner.unionOffset(frameOffsets)
+        let fromImages = OpticalCenterScanner.offset(for: frames)
+        XCTAssertTrue(union.foundContent)
+        XCTAssertEqual(union.dx, fromImages.dx, accuracy: 0.0001)
+        XCTAssertEqual(union.dy, fromImages.dy, accuracy: 0.0001)
+        // Frame 1 is now a wrap-around overlap frame (new left entering paw +
+        // previous cycle's exiting right paw), so it already spans nearly the
+        // full canvas width and is horizontally centered instead of being a
+        // small top-left tip.
+        XCTAssertLessThan(abs(frameOffsets[0].dx), 0.02)
+        XCTAssertLessThan(frameOffsets[0].dy, -0.01)
+        XCTAssertGreaterThan(frameOffsets[0].contentWidth, 0.9)
+        // The union offset is close to zero and near the F3 stamp frame's own centre.
+        XCTAssertLessThan(abs(union.dx), 0.02)
+        XCTAssertLessThan(abs(union.dy), 0.05)
+        XCTAssertLessThan(abs(frameOffsets[7].dx - union.dx), 0.02)
+        XCTAssertLessThan(abs(frameOffsets[7].dy - union.dy), 0.02)
+    }
+
     private func loadImage(relativePath: String) throws -> CGImage {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
