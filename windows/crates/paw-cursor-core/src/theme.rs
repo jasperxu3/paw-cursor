@@ -1,7 +1,4 @@
-use crate::embedded::{
-    EMBEDDED_SKINS, EMBEDDED_TOTAL_BYTES, EMBEDDED_WAIT_FRAME_COUNT,
-    EMBEDDED_WAIT_FRAME_DURATION, EMBEDDED_WAIT_HOTSPOT_X, EMBEDDED_WAIT_HOTSPOT_Y,
-};
+use crate::embedded::{EMBEDDED_SKINS, EMBEDDED_TOTAL_BYTES};
 use crate::error::{CoreError, Result};
 use crate::image::{decode_png, RgbaImage};
 use crate::manifest::{HotSpot, PawManifest};
@@ -262,33 +259,36 @@ impl Theme {
         match &self.storage {
             Storage::Embedded(index) => {
                 let skin = &EMBEDDED_SKINS[*index];
-                // Built-in Windows themes always use the shared 126-frame
-                // 6-cat relay chain from art/wait-chain/ (its timing and hot
-                // spot come from wait-chain/meta.json), independent of each
-                // Mac skin's own 24-frame paw.json.
-                let _ = spec;
-                let count = EMBEDDED_WAIT_FRAME_COUNT as usize;
-                if count == 0 || count > skin.wait_frames.len() {
+                let count = spec.frame_count.unwrap_or(1);
+                if count == 0 {
+                    return Ok(None);
+                }
+                if count > 1000 {
+                    return Err(CoreError::new(format!(
+                        "theme `{}` declares too many wait frames: {count}",
+                        self.id
+                    )));
+                }
+                if count as usize > skin.wait_frames.len() {
                     return Err(CoreError::new(format!(
                         "theme `{}` has {} embedded wait frames, expected {count}",
                         self.id,
                         skin.wait_frames.len()
                     )));
                 }
-                let duration = if EMBEDDED_WAIT_FRAME_DURATION > 0.0 {
-                    EMBEDDED_WAIT_FRAME_DURATION
-                } else {
-                    DEFAULT_WAIT_DURATION_SECS
+                let duration = {
+                    let value = spec.duration_secs();
+                    if value > 0.0 {
+                        value
+                    } else {
+                        DEFAULT_WAIT_DURATION_SECS
+                    }
                 };
-                let hot_spot = HotSpot {
-                    x: EMBEDDED_WAIT_HOTSPOT_X,
-                    y: EMBEDDED_WAIT_HOTSPOT_Y,
-                };
-                let frames = skin.wait_frames[..count]
+                let frames = skin.wait_frames[..count as usize]
                     .iter()
                     .map(|bytes| Cow::Borrowed(*bytes))
                     .collect();
-                Ok(Some((hot_spot, duration, frames)))
+                Ok(Some((spec.hot_spot, duration, frames)))
             }
             Storage::Directory(dir) => {
                 let count = spec.frame_count.unwrap_or(1);
@@ -559,6 +559,28 @@ mod tests {
     }
 
     #[test]
+    fn builtin_wait_states_use_own_24_frames_and_paw_json_config() {
+        let themes = Theme::builtin_themes().unwrap();
+        for theme in &themes {
+            let wait = theme.resolve_state("wait").unwrap();
+            assert_eq!(wait.source_state, "wait", "{}", theme.id);
+            assert_eq!(wait.frames.len(), 24, "{}", theme.id);
+            assert_eq!(wait.hot_spot, HotSpot { x: 16.0, y: 16.0 }, "{}", theme.id);
+            assert!(
+                (wait.frame_duration - 0.052).abs() < 1e-9,
+                "{} duration {}",
+                theme.id,
+                wait.frame_duration
+            );
+        }
+        let orange = themes.iter().find(|t| t.id == "orange").unwrap();
+        let black = themes.iter().find(|t| t.id == "black").unwrap();
+        let orange_wait = orange.resolve_state("wait").unwrap();
+        let black_wait = black.resolve_state("wait").unwrap();
+        assert_ne!(orange_wait.frames[0], black_wait.frames[0]);
+    }
+
+    #[test]
     fn placeholder_dir_loads_and_falls_back_to_arrow() {
         let dir = repo_art_dir().join("placeholder");
         let theme = Theme::load_dir(&dir).unwrap();
@@ -652,6 +674,34 @@ mod tests {
         )
         .unwrap();
         assert!(Theme::load_dir(&dir).is_err());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn custom_dir_with_wait_frames_uses_same_manifest_rules() {
+        let dir = temp_dir("custom-wait");
+        write_rgba_png(&dir.join("arrow@5x.png"), 8, 8, [255, 0, 0, 255]);
+        write_rgba_png(&dir.join("wait-01@2x.png"), 8, 8, [0, 0, 255, 255]);
+        write_rgba_png(&dir.join("wait-02@2x.png"), 8, 8, [0, 255, 0, 255]);
+        fs::write(
+            dir.join("paw.json"),
+            r#"{"name":"Custom Wait","cursors":{
+                "arrow":{"hotSpot":{"x":4,"y":4},"frameCount":1,"frameDuration":0},
+                "wait":{"hotSpot":{"x":7,"y":9},"frameCount":2,"frameDuration":0.052}
+            }}"#,
+        )
+        .unwrap();
+        let theme = Theme::load_dir(&dir).unwrap();
+        let wait = theme.resolve_state("wait").unwrap();
+        assert_eq!(wait.source_state, "wait");
+        assert_eq!(wait.frames.len(), 2);
+        assert_eq!(wait.hot_spot, HotSpot { x: 7.0, y: 9.0 });
+        assert!((wait.frame_duration - 0.052).abs() < 1e-9);
+        assert_eq!(
+            wait.frames[0].as_ref(),
+            fs::read(dir.join("wait-01@2x.png")).unwrap().as_slice()
+        );
+        assert_ne!(wait.frames[0], wait.frames[1]);
         let _ = fs::remove_dir_all(dir);
     }
 

@@ -175,6 +175,8 @@ mod tests {
             "fy={}",
             union.fraction_y
         );
-        assert!(first_bias != union);
+        // The new per-skin 24-frame wait art already spans the union in frame
+        // 1, so the shared offset stays equal to frame 1's offset.
+        assert_eq!(first_bias, union);
     }
 }

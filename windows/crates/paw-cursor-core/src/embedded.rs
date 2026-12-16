@@ -42,41 +42,55 @@ mod tests {
             let states: Vec<&str> = skin.static_images.iter().map(|(name, _)| *name).collect();
             assert_eq!(states, expected_static, "skin {}", skin.id);
             assert!(!states.contains(&"grab-closed"));
-            assert_eq!(skin.wait_frames.len(), 126, "skin {}", skin.id);
+            assert_eq!(skin.wait_frames.len(), 24, "skin {}", skin.id);
             assert!(!skin.manifest_json.is_empty());
         }
     }
 
     #[test]
-    fn all_skins_share_one_wait_animation() {
-        let first = EMBEDDED_SKINS[0].wait_frames;
+    fn builtin_skins_embed_their_own_wait_frames() {
+        let mut first_frames = std::collections::HashSet::new();
         for skin in EMBEDDED_SKINS {
-            assert_eq!(skin.wait_frames.len(), first.len());
-            // Same static, not 8 copies: the slices are the very same memory.
-            assert!(std::ptr::eq(skin.wait_frames.as_ptr(), first.as_ptr()), "skin {}", skin.id);
+            assert_eq!(skin.wait_frames.len(), 24, "skin {}", skin.id);
+            assert!(first_frames.insert(skin.wait_frames[0]), "skin {}", skin.id);
         }
+        assert_eq!(first_frames.len(), EMBEDDED_SKINS.len());
+        let orange = EMBEDDED_SKINS.iter().find(|s| s.id == "orange").unwrap();
+        let black = EMBEDDED_SKINS.iter().find(|s| s.id == "black").unwrap();
+        assert_ne!(orange.wait_frames[0], black.wait_frames[0]);
     }
 
     #[test]
-    fn wait_chain_meta_is_embedded() {
-        assert_eq!(EMBEDDED_WAIT_FRAME_COUNT, 126);
-        assert!((EMBEDDED_WAIT_FRAME_DURATION - 0.03125).abs() < 1e-9);
-        assert_eq!(EMBEDDED_WAIT_HOTSPOT_X, 16.0);
-        assert_eq!(EMBEDDED_WAIT_HOTSPOT_Y, 16.0);
-        assert_eq!(SHARED_WAIT_FRAMES.len(), 126);
+    fn embedded_wait_frames_are_64_px_pngs() {
+        for skin in EMBEDDED_SKINS {
+            assert_eq!(skin.wait_frames.len(), 24, "skin {}", skin.id);
+            for (index, frame) in skin.wait_frames.iter().enumerate() {
+                assert!(frame.len() >= 24, "{} frame {}", skin.id, index + 1);
+                assert_eq!(&frame[..8], b"\x89PNG\r\n\x1a\n");
+                assert_eq!(&frame[12..16], b"IHDR");
+                let width = u32::from_be_bytes(frame[16..20].try_into().unwrap());
+                let height = u32::from_be_bytes(frame[20..24].try_into().unwrap());
+                assert_eq!(
+                    (width, height),
+                    (64, 64),
+                    "{} frame {}",
+                    skin.id,
+                    index + 1
+                );
+            }
+        }
     }
 
     #[test]
     fn embedded_payload_is_at_most_1_mib() {
-        // Wait frames are shared by all skins, so they count once.
         let mut runtime_total = 0usize;
-        for frame in SHARED_WAIT_FRAMES {
-            runtime_total += frame.len();
-        }
         for skin in EMBEDDED_SKINS {
             runtime_total += skin.manifest_json.len();
             for (_, bytes) in skin.static_images {
                 runtime_total += bytes.len();
+            }
+            for frame in skin.wait_frames {
+                runtime_total += frame.len();
             }
         }
         assert_eq!(runtime_total, EMBEDDED_TOTAL_BYTES);

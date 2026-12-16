@@ -180,8 +180,8 @@ mod tests {
                     vec![32, 48, 64, 96]
                 );
                 let ani = verify_ani(&map["wait.ani"]).unwrap();
-                assert_eq!(ani.frame_count, 126);
-                assert_eq!(ani.default_rate, 2);
+                assert_eq!(ani.frame_count, 24);
+                assert_eq!(ani.default_rate, 3);
                 assert_eq!(
                     ani.frames[0]
                         .entries
@@ -194,56 +194,74 @@ mod tests {
         }
     }
 
+    fn first_frame_chunk(ani: &[u8]) -> &[u8] {
+        let list_offset = ani
+            .windows(4)
+            .position(|window| window == b"LIST")
+            .expect("ANI LIST chunk");
+        assert_eq!(&ani[list_offset + 8..list_offset + 12], b"fram");
+        let icon_offset = list_offset + 12;
+        assert_eq!(&ani[icon_offset..icon_offset + 4], b"icon");
+        let size = u32::from_le_bytes(ani[icon_offset + 4..icon_offset + 8].try_into().unwrap())
+            as usize;
+        &ani[icon_offset + 8..icon_offset + 8 + size]
+    }
+
     #[test]
-    fn exported_wait_ani_has_126_frames_correct_anih_and_shared_rates() {
-        let theme = ThemeCatalog::builtin()
-            .find("orange")
-            .expect("orange builtin")
-            .clone();
-        let bytes = encode_state_bytes(&theme, "wait", CursorScale::default()).unwrap();
+    fn exported_wait_ani_has_24_frames_correct_anih_and_rates_for_all_skins() {
+        let expected_jiffies = frame_jiffies(0.052);
+        // 52 ms is 3.12 jiffies; the existing round-to-nearest rule stores 3.
+        assert_eq!(expected_jiffies, 3);
+        for theme in ThemeCatalog::builtin().themes {
+            let bytes = encode_state_bytes(&theme, "wait", CursorScale::default()).unwrap();
 
-        // Raw chunk layout matches what `windows_load.rs`-style tests parse.
-        assert_eq!(&bytes[0..4], b"RIFF");
-        assert_eq!(&bytes[8..12], b"ACON");
-        assert_eq!(&bytes[12..16], b"anih");
-        let anih_len = u32::from_le_bytes(bytes[16..20].try_into().unwrap()) as usize;
-        assert_eq!(anih_len, ANI_HEADER_SIZE);
-        let anih = &bytes[20..20 + ANI_HEADER_SIZE];
-        assert_eq!(u32::from_le_bytes(anih[0..4].try_into().unwrap()), 36);
-        assert_eq!(u32::from_le_bytes(anih[4..8].try_into().unwrap()), 126); // cFrames
-        assert_eq!(u32::from_le_bytes(anih[8..12].try_into().unwrap()), 126); // cSteps
-        let expected_jiffies = frame_jiffies(0.03125);
-        // 31.25 ms is 1.875 jiffies; the existing round-to-nearest rule stores 2.
-        assert_eq!(expected_jiffies, 2);
-        assert_eq!(
-            u32::from_le_bytes(anih[28..32].try_into().unwrap()),
-            expected_jiffies
-        );
-        assert_eq!(
-            u32::from_le_bytes(anih[32..36].try_into().unwrap()),
-            ANI_FLAG_ICON
-        );
-
-        let rate_offset = 20 + ANI_HEADER_SIZE;
-        assert_eq!(&bytes[rate_offset..rate_offset + 4], b"rate");
-        assert_eq!(
-            u32::from_le_bytes(bytes[rate_offset + 4..rate_offset + 8].try_into().unwrap()),
-            126 * 4
-        );
-        for index in 0..126 {
-            let start = rate_offset + 8 + index * 4;
+            // Raw chunk layout matches what `windows_load.rs`-style tests parse.
+            assert_eq!(&bytes[0..4], b"RIFF", "{}", theme.id);
+            assert_eq!(&bytes[8..12], b"ACON", "{}", theme.id);
+            assert_eq!(&bytes[12..16], b"anih", "{}", theme.id);
+            let anih_len = u32::from_le_bytes(bytes[16..20].try_into().unwrap()) as usize;
+            assert_eq!(anih_len, ANI_HEADER_SIZE, "{}", theme.id);
+            let anih = &bytes[20..20 + ANI_HEADER_SIZE];
+            assert_eq!(u32::from_le_bytes(anih[0..4].try_into().unwrap()), 36);
+            assert_eq!(u32::from_le_bytes(anih[4..8].try_into().unwrap()), 24, "{}", theme.id); // cFrames
+            assert_eq!(u32::from_le_bytes(anih[8..12].try_into().unwrap()), 24, "{}", theme.id); // cSteps
             assert_eq!(
-                u32::from_le_bytes(bytes[start..start + 4].try_into().unwrap()),
+                u32::from_le_bytes(anih[28..32].try_into().unwrap()),
                 expected_jiffies,
-                "rate entry {index}"
+                "{} iDispRate",
+                theme.id
             );
-        }
+            assert_eq!(
+                u32::from_le_bytes(anih[32..36].try_into().unwrap()),
+                ANI_FLAG_ICON,
+                "{} flags",
+                theme.id
+            );
 
-        let info = verify_ani(&bytes).unwrap();
-        assert_eq!(info.frame_count, 126);
-        assert_eq!(info.default_rate, expected_jiffies);
-        assert_eq!(info.rates, vec![expected_jiffies; 126]);
-        assert_eq!(info.frames.len(), 126);
+            let rate_offset = 20 + ANI_HEADER_SIZE;
+            assert_eq!(&bytes[rate_offset..rate_offset + 4], b"rate", "{}", theme.id);
+            assert_eq!(
+                u32::from_le_bytes(bytes[rate_offset + 4..rate_offset + 8].try_into().unwrap()),
+                24 * 4,
+                "{}",
+                theme.id
+            );
+            for index in 0..24 {
+                let start = rate_offset + 8 + index * 4;
+                assert_eq!(
+                    u32::from_le_bytes(bytes[start..start + 4].try_into().unwrap()),
+                    expected_jiffies,
+                    "{} rate entry {index}",
+                    theme.id
+                );
+            }
+
+            let info = verify_ani(&bytes).unwrap();
+            assert_eq!(info.frame_count, 24, "{}", theme.id);
+            assert_eq!(info.default_rate, expected_jiffies, "{}", theme.id);
+            assert_eq!(info.rates, vec![expected_jiffies; 24], "{}", theme.id);
+            assert_eq!(info.frames.len(), 24, "{}", theme.id);
+        }
         // Wait and AppStarting both point at this single wait.ani file.
         let wait_slots: Vec<(&str, &str)> = SLOT_DEFS
             .iter()
@@ -254,6 +272,33 @@ mod tests {
             wait_slots,
             vec![("AppStarting", "wait.ani"), ("Wait", "wait.ani")]
         );
+    }
+
+    #[test]
+    fn builtin_skins_export_distinct_wait_frames_from_their_own_cat() {
+        let themes = ThemeCatalog::builtin().themes;
+        let mut first_frames = std::collections::HashSet::new();
+        let mut orange_frame = Vec::new();
+        let mut black_frame = Vec::new();
+        for theme in &themes {
+            let bytes = encode_state_bytes(theme, "wait", CursorScale::default()).unwrap();
+            let frame = first_frame_chunk(&bytes).to_vec();
+            if theme.id == "orange" {
+                orange_frame = frame.clone();
+            }
+            if theme.id == "black" {
+                black_frame = frame.clone();
+            }
+            assert!(
+                first_frames.insert(frame),
+                "duplicate first wait frame for {}",
+                theme.id
+            );
+        }
+        assert_eq!(themes.len(), 8);
+        assert_eq!(first_frames.len(), 8);
+        assert_ne!(orange_frame, black_frame);
+        assert!(!orange_frame.is_empty());
     }
 
     #[test]
@@ -295,7 +340,7 @@ mod tests {
         )
         .unwrap();
         let info = verify_ani(&bytes).unwrap();
-        assert_eq!(info.frame_count, 126);
+        assert_eq!(info.frame_count, 24);
         assert_eq!(
             info.frames[0].entries.iter().map(|e| e.canvas).collect::<Vec<_>>(),
             vec![48]

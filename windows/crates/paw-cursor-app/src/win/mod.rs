@@ -180,6 +180,7 @@ pub struct App {
     backbuffer: Option<BackBuffer>,
     tick_timer_active: bool,
     anim_timer_active: bool,
+    anim_timer_interval_ms: u32,
     pending_ops: PendingOps,
     update_inflight: bool,
     update_seq: u64,
@@ -372,6 +373,7 @@ impl App {
             backbuffer: None,
             tick_timer_active: false,
             anim_timer_active: false,
+            anim_timer_interval_ms: 0,
             pending_ops: PendingOps::default(),
             update_inflight: false,
             update_seq: 0,
@@ -417,12 +419,29 @@ impl App {
             self.session.active, // paw_active: true while paw theme is enabled
             self.wait_anim.is_some(),
         );
-        if should_run && !self.anim_timer_active {
-            if self.host_hwnd.is_null() {
-                return;
+        if should_run {
+            let interval_ms = self
+                .wait_anim
+                .as_ref()
+                .map(|animation| animation.timer_interval_ms())
+                .unwrap_or(52);
+            if self.anim_timer_active && self.anim_timer_interval_ms != interval_ms {
+                if !self.host_hwnd.is_null() {
+                    unsafe {
+                        KillTimer(self.host_hwnd, ANIM_TIMER_ID);
+                    }
+                }
+                self.anim_timer_active = false;
+                self.anim_timer_interval_ms = 0;
             }
-            if unsafe { SetTimer(self.host_hwnd, ANIM_TIMER_ID, 30, None) } != 0 {
-                self.anim_timer_active = true;
+            if !self.anim_timer_active {
+                if self.host_hwnd.is_null() {
+                    return;
+                }
+                if unsafe { SetTimer(self.host_hwnd, ANIM_TIMER_ID, interval_ms, None) } != 0 {
+                    self.anim_timer_active = true;
+                    self.anim_timer_interval_ms = interval_ms;
+                }
             }
         } else if !should_run && self.anim_timer_active {
             if !self.host_hwnd.is_null() {
@@ -431,6 +450,7 @@ impl App {
                 }
             }
             self.anim_timer_active = false;
+            self.anim_timer_interval_ms = 0;
         }
     }
 
@@ -443,6 +463,7 @@ impl App {
         }
         self.tick_timer_active = false;
         self.anim_timer_active = false;
+        self.anim_timer_interval_ms = 0;
     }
 
     fn set_toast(&mut self, message: String) {

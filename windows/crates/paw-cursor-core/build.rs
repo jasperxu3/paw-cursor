@@ -28,10 +28,8 @@ const STATIC_STATES: &[&str] = &[
     "link",
 ];
 
-/// The shared Windows wait relay chain lives in `art/wait-chain/`: 126 frames
-/// of 64×64 `@2x` PNGs plus `meta.json`.
-const WAIT_CHAIN_DIR: &str = "wait-chain";
-const WAIT_FRAMES: u32 = 126;
+/// Each built-in skin embeds its own 24-frame 64×64 `@2x` wait loop.
+const WAIT_FRAMES: u32 = 24;
 const WAIT_FRAME_EDGE: u32 = 64;
 const EMBEDDED_LIMIT_BYTES: usize = 1024 * 1024;
 
@@ -59,49 +57,52 @@ fn include_expr(path: &Path) -> String {
     format!("include_bytes!({normalized:?})")
 }
 
-fn json_number(json: &str, key: &str) -> f64 {
+fn extract_object<'a>(json: &'a str, key: &str) -> Option<&'a str> {
     let needle = format!("\"{key}\"");
-    let start = json
-        .find(&needle)
-        .unwrap_or_else(|| panic!("wait-chain/meta.json is missing {needle}"))
-        + needle.len();
+    let start = json.find(&needle)? + needle.len();
     let rest = &json[start..];
-    let colon = rest
-        .find(':')
-        .unwrap_or_else(|| panic!("wait-chain/meta.json has malformed {needle}"));
+    let open = rest.find('{')?;
+    let bytes = rest.as_bytes();
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (index, byte) in bytes.iter().enumerate().skip(open) {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if *byte == b'\\' {
+                escaped = true;
+            } else if *byte == b'"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match byte {
+            b'"' => in_string = true,
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(&rest[open..=index]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn extract_number(json: &str, key: &str) -> Option<f64> {
+    let needle = format!("\"{key}\"");
+    let start = json.find(&needle)? + needle.len();
+    let rest = &json[start..];
+    let colon = rest.find(':')?;
     let value = rest[colon + 1..].trim_start();
     let number: String = value
         .chars()
-        .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == '-' || *c == '+')
+        .take_while(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E'))
         .collect();
-    number
-        .parse()
-        .unwrap_or_else(|_| panic!("wait-chain/meta.json has invalid number for {needle}: {number:?}"))
-}
-
-fn json_number_array(json: &str, key: &str) -> Vec<f64> {
-    let needle = format!("\"{key}\"");
-    let start = json
-        .find(&needle)
-        .unwrap_or_else(|| panic!("wait-chain/meta.json is missing {needle}"))
-        + needle.len();
-    let rest = &json[start..];
-    let open = rest
-        .find('[')
-        .unwrap_or_else(|| panic!("wait-chain/meta.json has malformed {needle}"));
-    let close = rest[open + 1..]
-        .find(']')
-        .unwrap_or_else(|| panic!("wait-chain/meta.json has malformed {needle}"))
-        + open
-        + 1;
-    rest[open + 1..close]
-        .split(',')
-        .map(|part| {
-            part.trim()
-                .parse::<f64>()
-                .unwrap_or_else(|_| panic!("wait-chain/meta.json has invalid array for {needle}"))
-        })
-        .collect()
+    number.parse().ok()
 }
 
 fn png_dimensions(path: &Path) -> (u32, u32) {
@@ -144,68 +145,6 @@ fn main() {
 
     let mut total_bytes: usize = 0;
 
-    // Windows keeps the finished 126-frame 6-cat relay wait animation, read
-    // from the dedicated art/wait-chain/ directory and embedded exactly once.
-    let chain_dir = art_dir.join(WAIT_CHAIN_DIR);
-    println!("cargo:rerun-if-changed={}", chain_dir.display());
-    let meta_path = chain_dir.join("meta.json");
-    println!("cargo:rerun-if-changed={}", meta_path.display());
-    let meta = fs::read_to_string(&meta_path).unwrap_or_else(|err| {
-        panic!("failed to read {}: {err}", meta_path.display())
-    });
-    let meta_frame_count = json_number(&meta, "frameCount");
-    let meta_frame_duration = json_number(&meta, "frameDuration");
-    let meta_hot_spot = json_number_array(&meta, "hotSpot");
-    assert!(
-        meta_frame_count as u32 == WAIT_FRAMES,
-        "wait-chain/meta.json frameCount is {meta_frame_count}, expected {WAIT_FRAMES}"
-    );
-    assert!(
-        meta_frame_duration.is_finite() && meta_frame_duration > 0.0,
-        "wait-chain/meta.json frameDuration is invalid"
-    );
-    assert!(
-        meta_hot_spot.len() == 2,
-        "wait-chain/meta.json hotSpot must have two coordinates"
-    );
-    out.push_str(&format!(
-        "pub const EMBEDDED_WAIT_FRAME_COUNT: u32 = {};\n",
-        WAIT_FRAMES
-    ));
-    out.push_str(&format!(
-        "pub const EMBEDDED_WAIT_FRAME_DURATION: f64 = {meta_frame_duration};\n"
-    ));
-    out.push_str(&format!(
-        "pub const EMBEDDED_WAIT_HOTSPOT_X: f64 = {:.1};\n",
-        meta_hot_spot[0]
-    ));
-    out.push_str(&format!(
-        "pub const EMBEDDED_WAIT_HOTSPOT_Y: f64 = {:.1};\n\n",
-        meta_hot_spot[1]
-    ));
-
-    out.push_str("pub static SHARED_WAIT_FRAMES: &[&[u8]] = &[\n");
-    for frame in 1..=WAIT_FRAMES {
-        let path = chain_dir.join(format!("wait-{frame:02}@2x.png"));
-        println!("cargo:rerun-if-changed={}", path.display());
-        assert!(
-            path.is_file(),
-            "missing wait-chain frame {}",
-            path.display()
-        );
-        let (width, height) = png_dimensions(&path);
-        assert!(
-            width == WAIT_FRAME_EDGE && height == WAIT_FRAME_EDGE,
-            "wait-chain frame {} is {width}×{height}, expected {WAIT_FRAME_EDGE}×{WAIT_FRAME_EDGE}",
-            path.display()
-        );
-        total_bytes += fs::metadata(&path)
-            .unwrap_or_else(|err| panic!("failed to stat {}: {err}", path.display()))
-            .len() as usize;
-        out.push_str(&format!("    {},\n", include_expr(&path)));
-    }
-    out.push_str("];\n\n");
-
     out.push_str("pub static EMBEDDED_SKINS: &[EmbeddedSkin] = &[\n");
 
     for skin in SKINS {
@@ -217,6 +156,48 @@ fn main() {
         let manifest_bytes = fs::read(&manifest_path).unwrap_or_else(|err| {
             panic!("failed to read embedded manifest {}: {err}", manifest_path.display())
         });
+        let manifest_text = std::str::from_utf8(&manifest_bytes).unwrap_or_else(|err| {
+            panic!("embedded manifest {} is not UTF-8: {err}", manifest_path.display())
+        });
+        let wait_spec = extract_object(manifest_text, "wait").unwrap_or_else(|| {
+            panic!("{} is missing the `wait` cursor entry", manifest_path.display())
+        });
+        let wait_frame_count = extract_number(wait_spec, "frameCount").unwrap_or_else(|| {
+            panic!("{} wait entry is missing `frameCount`", manifest_path.display())
+        });
+        let wait_frame_duration = extract_number(wait_spec, "frameDuration").unwrap_or_else(|| {
+            panic!("{} wait entry is missing `frameDuration`", manifest_path.display())
+        });
+        let wait_hot_spot = extract_object(wait_spec, "hotSpot").unwrap_or_else(|| {
+            panic!("{} wait entry is missing `hotSpot`", manifest_path.display())
+        });
+        let wait_hot_spot_x = extract_number(wait_hot_spot, "x").unwrap_or_else(|| {
+            panic!("{} wait hotSpot is missing `x`", manifest_path.display())
+        });
+        let wait_hot_spot_y = extract_number(wait_hot_spot, "y").unwrap_or_else(|| {
+            panic!("{} wait hotSpot is missing `y`", manifest_path.display())
+        });
+        assert!(
+            wait_frame_count.is_finite() && wait_frame_count > 0.0,
+            "{} wait frameCount is invalid",
+            manifest_path.display()
+        );
+        assert_eq!(
+            wait_frame_count as u32,
+            WAIT_FRAMES,
+            "{} wait frameCount is {wait_frame_count}, expected {WAIT_FRAMES}",
+            manifest_path.display()
+        );
+        assert!(
+            wait_frame_duration.is_finite() && wait_frame_duration > 0.0,
+            "{} wait frameDuration is invalid",
+            manifest_path.display()
+        );
+        assert!(
+            wait_hot_spot_x.is_finite() && wait_hot_spot_y.is_finite(),
+            "{} wait hotSpot is invalid",
+            manifest_path.display()
+        );
         total_bytes += manifest_bytes.len();
 
         out.push_str("    EmbeddedSkin {\n");
@@ -241,7 +222,27 @@ fn main() {
         }
         out.push_str("        ],\n");
 
-        out.push_str("        wait_frames: SHARED_WAIT_FRAMES,\n");
+        out.push_str("        wait_frames: &[\n");
+        for frame in 1..=WAIT_FRAMES {
+            let path = skin_dir.join(format!("wait-{frame:02}@2x.png"));
+            println!("cargo:rerun-if-changed={}", path.display());
+            assert!(
+                path.is_file(),
+                "missing wait frame {} for skin {skin}",
+                path.display()
+            );
+            let (width, height) = png_dimensions(&path);
+            assert!(
+                width == WAIT_FRAME_EDGE && height == WAIT_FRAME_EDGE,
+                "wait frame {} is {width}×{height}, expected {WAIT_FRAME_EDGE}×{WAIT_FRAME_EDGE}",
+                path.display()
+            );
+            total_bytes += fs::metadata(&path)
+                .unwrap_or_else(|err| panic!("failed to stat {}: {err}", path.display()))
+                .len() as usize;
+            out.push_str(&format!("            {},\n", include_expr(&path)));
+        }
+        out.push_str("        ],\n");
         out.push_str("    },\n");
     }
     out.push_str("];\n\n");

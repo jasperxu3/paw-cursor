@@ -342,23 +342,6 @@ class BuildAssetsTests(unittest.TestCase):
             self.assertEqual(wait_spec.frame_count, 24, skin)
         self.assertEqual(len(signatures), len(skins))
 
-    def test_wait_chain_has_126_complete_frames(self):
-        chain = REPO_ROOT / "art" / "wait-chain"
-        meta = json.loads((chain / "meta.json").read_text(encoding="utf-8"))
-        self.assertEqual(
-            meta, {"frameCount": 126, "frameDuration": 0.03125, "hotSpot": [16, 16]}
-        )
-        files = sorted(chain.glob("wait-*@2x.png"))
-        self.assertEqual(
-            [p.name for p in files],
-            sorted(f"wait-{frame:02d}@2x.png" for frame in range(1, 127)),
-        )
-        for path in files:
-            with Image.open(path) as image:
-                self.assertEqual(image.size, (64, 64), path.name)
-                self.assertEqual(image.mode, "RGBA", path.name)
-                image.verify()
-
     def test_real_orange_theme_has_24_frame_wait_and_compact_output(self):
         theme_out = build_assets.build_theme(REPO_ROOT / "art" / "orange", self.root / "orange")
         result = build_assets.verify_output(theme_out)

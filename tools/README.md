@@ -42,9 +42,7 @@ tools/.venv/bin/python -m unittest discover -s tools/tests -v
 四档共 96 张 PNG，8 套互不相同；25 帧会被拒绝。Mousecape 帧条带 PNG 使用优化压缩。
 
 Mac 端直接原生注册每套皮肤自己的 24 帧 `wait`（`@10x` 竖拼高 `320×24 = 7680 px`，低于
-24576 px 上限），无后台分段轮换；`.mousecape.cape` 同样含完整 24 帧垂直条带。Windows 内置版本的
-126 帧 6 猫接力 `wait` 不来自这里的单套皮肤输出，而由 `windows/crates/paw-cursor-core/build.rs`
-直接从仓库 `art/wait-chain/`（`wait-01..126@2x.png` + `meta.json`）嵌入唯一一份；`tools/build_assets.py`
+24576 px 上限），无后台分段轮换；`.mousecape.cape` 同样含完整 24 帧垂直条带。Windows 与 Mac 一致，嵌入每套皮肤自家的 `wait-01..24@2x.png`；`tools/build_assets.py`
 按输入 `paw.json` 的帧数导出一套皮肤的 Windows `.ani`（内置皮肤目录为 24 帧）。
 
 ## Windows 文件来源

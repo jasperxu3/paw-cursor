@@ -28,14 +28,14 @@
 采用 **Rust 原生 Win32**，在 `windows/` 下建立 Cargo workspace（不引入 Electron / WebView2 / .NET 运行时，禁用 `image` 默认特性与高层 `windows` crate，仅用轻量 `png` 解码 + 手写高质量下采样 + 锁定主版本的 `windows-sys` 按需 feature；Release 锁定 `opt-level = "z"`, `lto = true`, `codegen-units = 1`, `strip = true`, `panic = "abort"`，稳控 `PawCursor-windows-x64.zip ≤ 3 MB`）：
 
 - `windows/crates/paw-cursor-core`（跨平台纯 Rust 核心库，零 Win32 依赖，macOS / Linux / Windows 均可跑 `cargo test`）：
-  - **内置 8 套皮肤裁剪嵌入**：编译期从仓库 `art/<8 套皮肤>/` 只读取 Windows 17 槽位实际用到的 **11 种静态状态**（`arrow`、`help`、`crosshair`、`text`、`not-allowed`、`resize-ns`、`resize-ew`、`resize-nwse`、`resize-nesw`、`grab-open`、`link`，剔除无系统槽位的 `grab-closed` 和其余 9 种 Mac 补充状态），静态状态仅嵌 `@5x`（160 px，合计约 0.22 MiB）；`wait` 则单独从 `art/wait-chain/wait-01@2x.png`..`wait-126@2x.png`（及 `meta.json`）编译期核对 126 帧齐全、尺寸 64×64 后嵌入唯一一份 126 帧 6 猫接力等待光标（每帧 31.25 ms，合计约 0.62 MiB），8 套内置皮肤共用同一份（Mac 各皮肤自己的 24 帧 `wait` 不用于 Windows）。内置资源总计约 **0.86 MiB**（不含 `.svg`），编译期硬校验 ≤ 1 MiB。
+  - **内置 8 套皮肤裁剪嵌入**：编译期从仓库 `art/<8 套皮肤>/` 只读取 Windows 17 槽位实际用到的 **11 种静态状态**（`arrow`、`help`、`crosshair`、`text`、`not-allowed`、`resize-ns`、`resize-ew`、`resize-nwse`、`resize-nesw`、`grab-open`、`link`，剔除无系统槽位的 `grab-closed` 和其余 9 种 Mac 补充状态），静态状态仅嵌 `@5x`（160 px，合计约 0.22 MiB）；`wait` 则为每套内置皮肤各自嵌入本皮肤的 `wait-01..24@2x.png`（24 帧、尺寸 64×64，帧时长与热点读本皮肤 `paw.json` 的 `wait` 配置，8 套共 192 帧约 0.75 MiB），与 Mac 定稿一致。内置资源总计约 **0.99 MiB**（不含 `.svg`），编译期硬校验 ≤ 1 MiB。
   - **自定义皮肤目录**：扫描 `%LOCALAPPDATA%\PawCursor\Themes\<name>\` 下的 `paw.json + PNG`（最低要求：`paw.json` 有效且必含 `arrow` 与可用 PNG；其余 11 种缺失时自动回退 `arrow`，兼容 `art/placeholder`；损坏或缺失 `arrow` 时报错拒绝，不破坏现有光标）。
   - **缩放与清晰渲染（解决 Windows 强行拉伸问题）**：
-    - 固定输出标准透明画布：静态 `.cur` 内嵌 `32 / 48 / 64 / 96` px 四档；126 帧 `wait.ani` 每帧内嵌 `32 / 48 / 64` px 三档（覆盖 100% / 150% / 200% DPI，0 字节增加 `.exe` 体积）。
+    - 固定输出标准透明画布：静态 `.cur` 内嵌 `32 / 48 / 64 / 96` px 四档；24 帧 `wait.ani` 每帧内嵌 `32 / 48 / 64` px 三档（覆盖 100% / 150% / 200% DPI，0 字节增加 `.exe` 体积）。
     - 全状态统一 `(0, 0)` 左上角锚点：将原高分 PNG 按 `scale`（`0.5 ～ 1.0`）等比下采样到 `W = round(Canvas * scale)`，绘制在透明画布 `(0, 0)`，热点按 `(round(hot_x / 32 * W), round(hot_y / 32 * W))` 钳位在 `0 .. W - 1` 写入光标头。
   - **纯 Rust 32-bit BGRA DIB 编码器（CUR / ANI）**：
     - 统一编码为与 Windows 原生 `aero_*.cur` / `aero_busy.ani` 一致的 **32-bit 非预乘 BGRA DIB**（`BITMAPINFOHEADER` `biHeight = 2 * canvas`，bottom-up 像素）+ 按 `alpha == 0` 置 `1` 生成的 1-bpp bottom-up（4 字节行对齐）AND mask。
-    - `wait.ani` 按标准 RIFF `ACON` 顺序写 `anih`（`cx=0, cy=0, cFrames=126, iDispRate=2, fl=1`）→ `rate` → `LIST 'fram'`。
+    - `wait.ani` 按标准 RIFF `ACON` 顺序写 `anih`（`cx=0, cy=0, cFrames=24, iDispRate=3, fl=1`；52 ms 量化为 3 jiffies ≈ 50 ms/帧）→ `rate` → `LIST 'fram'`。
   - **17 槽位映射与注册表备份防污染策略（注册表抽象为 Trait，供跨平台内存 Mock 单测）**：
     - 严格复用 `tools/build_assets.py`（`WINDOWS_SCHEME_ROLES`）的 17 个标准 Windows 槽位键（ASCII 大小写不敏感查找，还原保留原大小写）：`Arrow`、`Help`、`AppStarting`、`Wait`、`crosshair`、`IBeam`、`NWPen`、`No`、`SizeNS`、`SizeWE`、`SizeNWSE`、`SizeNESW`、`SizeAll`、`UpArrow`、`Hand`、`Pin`、`Person`。
     - `backup.json` 完整快照：`Scheme Source` 的存在性与 `REG_DWORD` 原值、`(Default)` 方案名，以及 17 槽位各自的「存在性 + 原值类型（`REG_SZ` / `REG_EXPAND_SZ`）+ 未展开原字符串（`RegQueryValueExW` / `RRF_NOEXPAND`）」；同时记录 CLI/GUI 共享的活跃会话元数据（`active`、`active_theme_id`、`active_theme_name`、`active_scale`、`active_gen_dir`）。

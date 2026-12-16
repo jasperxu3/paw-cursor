@@ -1231,8 +1231,8 @@ mod tests {
         }
         let ani_bytes = fs::read(outcome.gen_dir.join("wait.ani")).unwrap();
         let ani = verify_ani(&ani_bytes).unwrap();
-        assert_eq!(ani.frame_count, 126);
-        assert_eq!(ani.default_rate, 2);
+        assert_eq!(ani.frame_count, 24);
+        assert_eq!(ani.default_rate, 3);
         assert_eq!(ani.frames[0].entries.len(), 3);
 
         // Backup snapshot keeps raw unexpanded strings and original key case.

@@ -176,7 +176,8 @@ pub fn decode_preview_png(png_bytes: &[u8], max_dimension: u32) -> Result<Previe
 }
 
 /// Load one of the six preview-stage states lazily from a theme. Built-in
-/// themes reuse the embedded `@5x` static PNGs and `wait-01@2x` first frame.
+/// themes reuse the embedded `@5x` static PNGs and the skin's own
+/// `wait-01@2x` first frame.
 pub fn load_theme_preview(theme: &Theme, preview_state: &str, max_dimension: u32) -> Result<PreviewImage> {
     let static_state: &'static str = match preview_state {
         "arrow" => "arrow",
@@ -200,16 +201,36 @@ pub fn load_theme_preview(theme: &Theme, preview_state: &str, max_dimension: u32
 /// so the paw does not jitter while the loop plays.
 #[derive(Debug, Clone)]
 pub struct WaitAnimation {
-    /// Seconds each frame is shown (31.25 ms for the finished chain).
+    /// Seconds each frame is shown (52 ms for the finished 24-frame wait loop).
     pub frame_duration: f64,
     pub frames: Vec<PreviewImage>,
 }
 
 impl WaitAnimation {
+    /// Whole-millisecond step used by the preview loop and its Win32 timer.
+    pub fn frame_step_ms(&self) -> u64 {
+        let step = (self.frame_duration * 1000.0).round();
+        if step.is_finite() && step > 0.0 {
+            step as u64
+        } else {
+            0
+        }
+    }
+
+    /// Timer interval matching the ANI frame duration, clamped to >= 1 ms.
+    pub fn timer_interval_ms(&self) -> u32 {
+        let step = self.frame_step_ms();
+        if step == 0 {
+            1
+        } else {
+            step.min(u32::MAX as u64) as u32
+        }
+    }
+
     /// Index of the frame shown `elapsed_ms` after the loop started.
     pub fn frame_index(&self, elapsed_ms: u64) -> usize {
         let count = self.frames.len() as u64;
-        let step_ms = (self.frame_duration * 1000.0).round() as u64;
+        let step_ms = self.frame_step_ms();
         if count <= 1 || step_ms == 0 {
             return 0;
         }
@@ -334,28 +355,31 @@ mod tests {
     }
 
     #[test]
-    fn builtin_wait_animation_has_126_frames_at_31_25ms() {
+    fn builtin_wait_animation_has_24_frames_at_52ms() {
         for theme in Theme::builtin_themes().unwrap() {
             let animation = load_theme_wait_animation(&theme, 96).unwrap().unwrap();
-            assert_eq!(animation.frames.len(), 126, "{}", theme.id);
-            assert!((animation.frame_duration - 0.03125).abs() < 1e-9, "{}", theme.id);
+            assert_eq!(animation.frames.len(), 24, "{}", theme.id);
+            assert!((animation.frame_duration - 0.052).abs() < 1e-9, "{}", theme.id);
+            assert_eq!(animation.frame_step_ms(), 52, "{}", theme.id);
+            assert_eq!(animation.timer_interval_ms(), 52, "{}", theme.id);
             let first = animation.frames[0].optical;
             assert!(animation.frames.iter().all(|frame| frame.optical == first));
         }
     }
 
     #[test]
-    fn wait_animation_frame_index_loops_every_31_25_ms() {
+    fn wait_animation_frame_index_loops_every_52_ms() {
         let theme = orange();
         let animation = load_theme_wait_animation(&theme, 32).unwrap().unwrap();
-        // The preview stage quantizes the 31.25 ms frame step to whole ms (31).
-        let step = (animation.frame_duration * 1000.0).round() as u64;
-        assert_eq!(step, 31);
+        let step = animation.frame_step_ms();
+        assert_eq!(step, 52);
         assert_eq!(animation.frame_index(0), 0);
         assert_eq!(animation.frame_index(step - 1), 0);
         assert_eq!(animation.frame_index(step), 1);
-        assert_eq!(animation.frame_index(step * 125), 125);
-        assert_eq!(animation.frame_index(step * 126), 0);
-        assert_eq!(animation.frame_at(step * 126 + 50).source_width, animation.frames[1].source_width);
+        assert_eq!(animation.frame_index(step * 23), 23);
+        assert_eq!(animation.frame_index(step * 24), 0);
+        assert_eq!(animation.frame_index(step * 24 - 1), 23);
+        assert_eq!(animation.frame_at(step * 24 + 51).source_width, animation.frames[0].source_width);
+        assert_eq!(animation.frame_index(step * 24 + 52), 1);
     }
 }

@@ -1,6 +1,6 @@
 #![cfg(windows)]
 
-use paw_cursor_core::{export_theme_to_dir, CursorScale, ThemeCatalog};
+use paw_cursor_core::{export_theme_to_dir, verify_ani, CursorScale, ThemeCatalog};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
@@ -131,6 +131,9 @@ fn exported_cursors_and_ani_load_via_win32_without_touching_registry() {
         .expect("orange builtin")
         .clone();
     export_theme_to_dir(&theme, CursorScale::default(), &out).unwrap();
+    let wait_info = verify_ani(&fs::read(out.join("wait.ani")).unwrap()).unwrap();
+    assert_eq!(wait_info.frame_count, 24);
+    assert_eq!(wait_info.default_rate, 3);
 
     // Orange arrow hotspot is (10, 10) on the 32-point grid. Depending on the
     // selected system cursor size LoadImage may pick 32/48/64/96 px entries.

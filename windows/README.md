@@ -6,7 +6,7 @@ Windows 10/11 x64 的 Rust 原生实现（不依赖 Electron/WebView2/.NET，绿
 
 | 路径 | 内容 |
 |---|---|
-| `crates/paw-cursor-core` | 纯 Rust 核心库：嵌入 8 套猫爪的 12 个 Windows 状态（静态 11 种 `@5x` 约 0.22 MiB + 从 `art/wait-chain/` 编译期嵌入的唯一一份 126 帧 6 猫接力 `wait` 约 0.62 MiB，合计约 0.86 MiB ≤ 1 MiB；Mac 各皮肤自己的 24 帧 `wait` 不用于 Windows）、自定义 `paw.json + PNG` 目录、`0.5×～1.0×` 缩放与透明画布渲染、32-bit BGRA DIB `.cur`/`.ani` 编码与自检、17 槽位映射与防污染备份/还原、偏好配置（含外观/语言/更新通道）、8 格状态规则、双语字典、语义化版本通道比较、预览图 `alpha > 8` 光学居中与轻量解码、`.ico`/图标 DIB 编码 |
+| `crates/paw-cursor-core` | 纯 Rust 核心库：嵌入 8 套猫爪的 12 个 Windows 状态（静态 11 种 `@5x` 约 0.22 MiB + 各皮肤自己的 24 帧 64×64 `@2x` `wait` 共约 0.75 MiB，合计约 0.99 MiB ≤ 1 MiB；帧时长与热点读各自 `paw.json` 的 `wait` 配置）、自定义 `paw.json + PNG` 目录、`0.5×～1.0×` 缩放与透明画布渲染、32-bit BGRA DIB `.cur`/`.ani` 编码与自检、17 槽位映射与防污染备份/还原、偏好配置（含外观/语言/更新通道）、8 格状态规则、双语字典、语义化版本通道比较、预览图 `alpha > 8` 光学居中与轻量解码、`.ico`/图标 DIB 编码 |
 | `crates/paw-cursor-cli` | `paw-cursor-cli` 命令行工具（`list` / `validate` / `export` / `apply` / `restore` / `status`） |
 | `crates/paw-cursor-app` | `PawCursor.exe` 托盘小视窗（Win32 + GDI+ + 系统 WinHTTP，无 `image`/高层 `windows`/WebView2/重型 HTTP crate；`build.rs` 编译期生成纯白底扁平彩色猫爪多尺寸 `.ico`、Per-Monitor V2 清单与 `.rc` 资源） |
 | `../.github/workflows/windows-build.yml` | `windows-latest` CI：单测、依赖红线检查、Release 构建 CLI 与 `PawCursor.exe`、8 套皮肤校验导出、打包 `PawCursor-windows-x64.zip` 并硬断言 **≤ 3 MB**、上传 Artifact |
@@ -21,7 +21,7 @@ Windows 10/11 x64 的 Rust 原生实现（不依赖 Electron/WebView2/.NET，绿
 - **后台串行执行与并发防护**：所有 `.cur`/`.ani` 写入、注册表（光标 17 槽位 + Run 键）与 `SystemParametersInfoW(SPI_SETCURSORS, 0, NULL, SPIF_UPDATEINIFILE)`（成功后再用 `SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, SPI_SETCURSORS, …, 1000 ms)` 尽力广播，广播失败忽略）都在单一后台线程按递增 `op_gen` 执行；写注册表前先对 12 个导出文件做 `LoadImageW(IMAGE_CURSOR)` 预检，失败即中止且不写注册表；`SPI_SETCURSORS` 返回 FALSE 时先用 `fWinIni=0` 重试一次，仍失败才改用槽位 `LoadImageW` + `SetSystemCursor(hcur, OCR_*)` 后备，所有有文件可加载的槽位成功即算刷新成功（restore 时空槽位且无系统默认文件如 IBeam/crosshair 记 warning 跳过，不算失败），只要有一个槽位失败就回滚；每次 apply/restore 与失败步骤写入 `%LOCALAPPDATA%\PawCursor\logs\paw-cursor.log`（超 256 KB 轮转为 `.1`）。写注册表前复核 `op_gen` 未过期。滑块 150 ms 防抖；切换/还原/退出立即取消待执行防抖；`WM_QUERYENDSESSION`/`WM_ENDSESSION` 在关闭保留时递增 `op_gen` 等事务结束再还原。禁用 `std::fs::canonicalize()` 的 `\\?\` 路径。
 - **自定义猫爪热加载**：每次展开小视窗重扫 `%LOCALAPPDATA%\PawCursor\Themes\`；损坏目录跳过，不影响内置 8 套与当前会话。
 
-> **Mac / Windows 等待动画分工**：Mac 每套皮肤使用本猫专属的 24 帧 `wait`（52 ms/帧、四档倍率，原生循环）；Windows 内置 8 套皮肤统一使用 `art/wait-chain/` 的 126 帧 6 猫接力等待光标（31.25 ms/帧、64×64 `@2x`，8 套共用一份），在 `paw-cursor-core/build.rs` 编译期核对 126 帧齐全与尺寸后嵌入，内置资源总计仍 ≤ 1 MiB。
+> **Mac / Windows 等待动画（同一套定稿）**：每套皮肤只放自家那只猫，24 帧循环，每帧 52 ms（Mac 四档倍率原生循环；Windows 在内置 `paw-cursor-core/build.rs` 编译期为每套皮肤嵌入自己的 24 帧 64×64 `@2x` 等待帧，帧时长与热点读本皮肤 `paw.json` 的 `wait` 配置，`wait.ani` 存 3 jiffies ≈ 50 ms/帧、一圈约 1.2 s，Wait 与 AppStarting 共用该文件，内置资源总计仍 ≤ 1 MiB）。
 
 ## 数据目录与配置
 
@@ -63,7 +63,7 @@ paw-cursor-cli.exe restore
 export PATH="$HOME/.cargo/bin:$PATH"
 export CARGO_TARGET_DIR="$PWD/.run/windows-tray-app/target"
 
-# 全 workspace 单测（核心 + CLI + App 纯 UI/布局/色板逻辑；共 130 项）
+# 全 workspace 单测（核心 + CLI + App 纯 UI/布局/色板逻辑；共 133 项）
 cargo test --manifest-path windows/Cargo.toml --workspace
 
 # Windows 目标静态检查（验证全部 Win32 / GDI+ / WinHTTP 代码与 windows-sys features）
@@ -95,7 +95,7 @@ GitHub Actions 流水线 `.github/workflows/windows-build.yml` 在 `push` 到 `w
 - [ ] `validate art\orange` 与 `validate art\placeholder` 成功；`export` 全部 8 套在 `0.5/0.75/1.0` 均产出 11 个 `.cur` + `wait.ani`。
 - [ ] `apply orange --scale 1.0` 后鼠标立即变为橘猫爪，17 槽位对应光标全部生效、热点准确；`status` 显示活跃猫爪、倍率、备份状态与生成目录。
 - [ ] 依次 `apply` 其余 7 套与 `0.5/0.75/1.0` 三档：大小变化明显、边缘清晰无黑边；多次 `apply` 不覆写 `backup.json` 原快照。
-- [ ] 150% 与 200% 高 DPI 下 `wait`/`AppStarting` 126 帧（每帧 31.25 ms）流畅不糊；`apply` 后重启电脑仍保持猫爪；`restore` 精准还原原方案（含 `REG_EXPAND_SZ` 原始未展开路径与原键名大小写），`Active\gen-*` 清理。
+- [ ] 150% 与 200% 高 DPI 下 `wait`/`AppStarting` 使用本皮肤自家猫 24 帧（每帧 52 ms，ANI 3 jiffies ≈ 50 ms）流畅不糊；`apply` 后重启电脑仍保持猫爪；`restore` 精准还原原方案（含 `REG_EXPAND_SZ` 原始未展开路径与原键名大小写），`Active\gen-*` 清理。
 - [ ] 自定义猫爪仅含 `arrow` 时其余状态自动回退；损坏 `paw.json`/缺 `arrow`/损坏 PNG 报错且不破坏当前光标。
 
 ### 切片 2 · 托盘小视窗

@@ -189,8 +189,8 @@ fn export_writes_verified_files_for_all_eight_builtin_skins() {
             );
         }
         let ani = verify_ani(&fs::read(out.join("wait.ani")).unwrap()).unwrap();
-        assert_eq!(ani.frame_count, 126, "{skin}");
-        assert_eq!(ani.default_rate, 2, "{skin}");
+        assert_eq!(ani.frame_count, 24, "{skin}");
+        assert_eq!(ani.default_rate, 3, "{skin}");
         assert_eq!(ani.frames[0].entries.len(), 3, "{skin}");
     }
     let _ = fs::remove_dir_all(data_root);
