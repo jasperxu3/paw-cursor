@@ -252,6 +252,31 @@ impl Rect {
     }
 }
 
+// Prototype `.restore-btn` (variant-a.html): height 28, padding 0 10px 0 8px,
+// 11px icon, 4px gap, bold 10.5px label, right margin 14.
+pub const RESTORE_PAD_LEFT: f32 = 8.0;
+pub const RESTORE_ICON: f32 = 11.0;
+pub const RESTORE_GAP: f32 = 4.0;
+pub const RESTORE_PAD_RIGHT: f32 = 10.0;
+pub const RESTORE_HEIGHT: f32 = 28.0;
+pub const RESTORE_RIGHT_MARGIN: f32 = 14.0;
+pub const RESTORE_TEXT_X: f32 = RESTORE_PAD_LEFT + RESTORE_ICON + RESTORE_GAP;
+pub const RESTORE_CONTENT_RIGHT: f32 = RESTORE_PAD_RIGHT;
+/// Prototype buttons use `box-sizing: border-box`; the 1 px border on each
+/// side is part of the outer width.
+pub const BUTTON_BORDER_X: f32 = 2.0;
+
+/// Width of the header restore button from its measured label width.
+pub fn restore_width(text_width: f32) -> f32 {
+    let measured = if text_width.is_finite() && text_width > 0.0 {
+        text_width
+    } else {
+        0.0
+    };
+    (RESTORE_PAD_LEFT + RESTORE_ICON + RESTORE_GAP + measured + RESTORE_PAD_RIGHT + BUTTON_BORDER_X)
+        .ceil()
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct HeaderLayout {
     pub rect: Rect,
@@ -260,10 +285,45 @@ pub struct HeaderLayout {
     pub subtitle: Rect,
 }
 
+/// Pure-layout fallback metrics used by tests/default callers; the Win32
+/// renderer always computes measured metrics from the current label + language.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UiMetrics {
+    pub restore_w: f32,
+    pub footer_settings_w: f32,
+    pub check_update_w: f32,
+    pub size_reset_w: f32,
+}
+
+impl Default for UiMetrics {
+    fn default() -> Self {
+        Self {
+            restore_w: restore_width(62.0),
+            footer_settings_w: footer_settings_width(21.0),
+            check_update_w: check_update_width(42.0),
+            size_reset_w: size_reset_width(24.0),
+        }
+    }
+}
+
 pub fn header_layout() -> HeaderLayout {
+    header_layout_for(UiMetrics::default().restore_w)
+}
+
+pub fn header_layout_for(restore_width: f32) -> HeaderLayout {
+    let restore_w = if restore_width.is_finite() && restore_width > 0.0 {
+        restore_width
+    } else {
+        UiMetrics::default().restore_w
+    };
     HeaderLayout {
         rect: Rect::new(0.0, 0.0, WINDOW_WIDTH, HEADER_HEIGHT),
-        restore: Rect::new(WINDOW_WIDTH - 14.0 - 106.0, 15.0, 106.0, 28.0),
+        restore: Rect::new(
+            WINDOW_WIDTH - RESTORE_RIGHT_MARGIN - restore_w,
+            15.0,
+            restore_w,
+            RESTORE_HEIGHT,
+        ),
         brand: Rect::new(14.0, 13.0, 180.0, 18.0),
         subtitle: Rect::new(14.0, 33.0, 200.0, 14.0),
     }
@@ -303,6 +363,15 @@ pub fn grid_max_scroll(count: usize) -> f32 {
 }
 
 pub fn main_layout(theme_count: usize, grid_scroll: f32) -> MainLayout {
+    main_layout_for(theme_count, grid_scroll, UiMetrics::default().size_reset_w)
+}
+
+pub fn main_layout_for(theme_count: usize, grid_scroll: f32, size_reset_width: f32) -> MainLayout {
+    let size_reset_w = if size_reset_width.is_finite() && size_reset_width > 0.0 {
+        size_reset_width
+    } else {
+        UiMetrics::default().size_reset_w
+    };
     let body_y = HEADER_HEIGHT;
     let card_w = WINDOW_WIDTH - BODY_PAD_X * 2.0;
     let stage_card = Rect::new(BODY_PAD_X, body_y + BODY_PAD_TOP, card_w, STAGE_CARD_H);
@@ -353,7 +422,12 @@ pub fn main_layout(theme_count: usize, grid_scroll: f32) -> MainLayout {
         card_w,
         SIZE_CARD_H,
     );
-    let size_reset = Rect::new(size_card.right() - 12.0 - 58.0, size_card.y + 9.0, 58.0, 24.0);
+    let size_reset = Rect::new(
+        size_card.right() - 12.0 - size_reset_w,
+        size_card.y + 9.0,
+        size_reset_w,
+        24.0,
+    );
     let slider_y = size_card.y + 42.0;
     let scale_end_w = 30.0;
     let track_x = size_card.x + 12.0 + scale_end_w + 8.0;
@@ -425,6 +499,16 @@ pub fn update_button_label(lang: Language, update: &UpdateUi) -> &'static str {
     tr(lang, key)
 }
 
+/// Label rendered in the main page size-reset pill (same for measuring and
+/// drawing so the adaptive width matches the painted text).
+pub fn size_reset_label(lang: Language) -> String {
+    if lang == Language::En {
+        format!("{} {}", tr(lang, "size.reset.word"), tr(lang, "size.reset.pt"))
+    } else {
+        tr(lang, "size.reset.pt").to_string()
+    }
+}
+
 // ---------------- Settings layout (scrollable, fixed viewport height) ----------------
 
 pub const SETTINGS_CONTENT_HEIGHT: f32 = 852.0;
@@ -478,7 +562,7 @@ fn vrect(x: f32, virtual_y: f32, w: f32, h: f32, scroll: f32) -> Rect {
 }
 
 pub fn settings_layout(scroll: f32) -> SettingsLayout {
-    settings_layout_for(scroll, CHECK_UPDATE_MIN_W)
+    settings_layout_for(scroll, UiMetrics::default().check_update_w)
 }
 
 pub fn settings_layout_for(scroll: f32, check_update_width: f32) -> SettingsLayout {
@@ -525,10 +609,10 @@ pub fn settings_layout_for(scroll: f32, check_update_width: f32) -> SettingsLayo
     let ch_x = x + w - 12.0 - channel_w;
     let channel_stable = vrect(ch_x + 2.0, 478.0 + 12.0, ch_half, 26.0, scroll);
     let channel_beta = vrect(ch_x + 2.0 + ch_half, 478.0 + 12.0, ch_half, 26.0, scroll);
-    let check_update_w = if check_update_width.is_finite() {
-        check_update_width.max(CHECK_UPDATE_MIN_W)
+    let check_update_w = if check_update_width.is_finite() && check_update_width > 0.0 {
+        check_update_width
     } else {
-        CHECK_UPDATE_MIN_W
+        UiMetrics::default().check_update_w
     };
     let check_update = vrect(x + w - 12.0 - check_update_w, 478.0 + 78.0, check_update_w, 28.0, scroll);
 
@@ -584,52 +668,73 @@ pub fn error_banner_layout() -> (Rect, Rect) {
     (banner, close)
 }
 
-pub const FOOTER_SETTINGS_LEFT_PAD: f32 = 26.0;
-pub const FOOTER_SETTINGS_RIGHT_PAD: f32 = 4.0;
-pub const FOOTER_SETTINGS_MIN_W: f32 = 70.0;
-pub const CHECK_UPDATE_MIN_W: f32 = 82.0;
-pub const CHECK_UPDATE_H_PAD: f32 = 24.0;
+// Prototype `.foot-btn` (variant-a.html): height 29, min-width 29, padding
+// 0 7px, 13px icon, 4px gap, 10.5px label.
+pub const FOOTER_SETTINGS_PAD_X: f32 = 7.0;
+pub const FOOTER_SETTINGS_ICON: f32 = 13.0;
+pub const FOOTER_SETTINGS_GAP: f32 = 4.0;
+pub const FOOTER_SETTINGS_MIN_W: f32 = 29.0;
+pub const FOOTER_SETTINGS_TEXT_X: f32 =
+    FOOTER_SETTINGS_PAD_X + FOOTER_SETTINGS_ICON + FOOTER_SETTINGS_GAP;
+// Prototype `.primary-btn` (check update / email feedback): padding 0 11px.
+pub const CHECK_UPDATE_PAD_X: f32 = 11.0;
+// Prototype `.size-reset`: padding 0 7px.
+pub const SIZE_RESET_PAD_X: f32 = 7.0;
+// Accepted Chinese pill width; English `Reset 1.0×` grows from this floor.
+pub const SIZE_RESET_MIN_W: f32 = 58.0;
 
-/// Width of the footer Settings button from its measured label width, keeping
-/// the 26 px left padding (gear + gap), 4 px right padding and a 70 px floor so
-/// the Chinese button stays pixel-identical.
+/// Width of the footer Settings button from its measured label width using
+/// the prototype formula: 7 left pad + 13 icon + 4 gap + text + 7 right pad
+/// + 2 px border (border-box).
 pub fn footer_settings_width(text_width: f32) -> f32 {
     let measured = if text_width.is_finite() && text_width > 0.0 {
         text_width
     } else {
         0.0
     };
-    // The 1 px slack absorbs GDI+ overhang/rounding so the label never
-    // ellipsizes at the exact measured boundary; the 70 px floor still wins
-    // for the Chinese label.
-    (FOOTER_SETTINGS_LEFT_PAD + measured + FOOTER_SETTINGS_RIGHT_PAD + 1.0)
+    (FOOTER_SETTINGS_PAD_X + FOOTER_SETTINGS_ICON + FOOTER_SETTINGS_GAP + measured
+        + FOOTER_SETTINGS_PAD_X
+        + BUTTON_BORDER_X)
         .ceil()
         .max(FOOTER_SETTINGS_MIN_W)
 }
 
 /// Width of the settings-page check-update button from its measured label
-/// width; keeps the Chinese 82 px layout as the floor.
+/// width: prototype `.primary-btn` has 11px horizontal padding, a 2 px
+/// border-box border, and no fixed minimum/floor.
 pub fn check_update_width(text_width: f32) -> f32 {
     let measured = if text_width.is_finite() && text_width > 0.0 {
         text_width
     } else {
         0.0
     };
-    (measured + CHECK_UPDATE_H_PAD)
+    (measured + CHECK_UPDATE_PAD_X * 2.0 + BUTTON_BORDER_X).ceil()
+}
+
+/// Width of the main page size-reset button from its measured label width:
+/// `max(58, text + 14 padding + 2 border)`, keeping the accepted Chinese width
+/// while letting the English `Reset 1.0×` label grow the pill.
+pub fn size_reset_width(text_width: f32) -> f32 {
+    let measured = if text_width.is_finite() && text_width > 0.0 {
+        text_width
+    } else {
+        0.0
+    };
+    (measured + SIZE_RESET_PAD_X * 2.0 + BUTTON_BORDER_X)
         .ceil()
-        .max(CHECK_UPDATE_MIN_W)
+        .max(SIZE_RESET_MIN_W)
 }
 
 pub fn footer_layout(show_update: bool) -> FooterLayout {
-    footer_layout_for(show_update, FOOTER_SETTINGS_MIN_W)
+    footer_layout_for(show_update, UiMetrics::default().footer_settings_w)
 }
 
 pub fn footer_layout_for(show_update: bool, settings_width: f32) -> FooterLayout {
     let y = HEADER_HEIGHT + BODY_HEIGHT;
-    let settings_w = if settings_width.is_finite() {
+    let settings_w = if settings_width.is_finite() && settings_width > 0.0 {
         settings_width.max(FOOTER_SETTINGS_MIN_W)
     } else {
-        FOOTER_SETTINGS_MIN_W
+        UiMetrics::default().footer_settings_w
     };
     let settings = Rect::new(WINDOW_WIDTH - 10.0 - settings_w, y + 9.5, settings_w, 29.0);
     let update = if show_update {
@@ -676,15 +781,7 @@ pub enum Hit {
 }
 
 pub fn hover_hit(view: View, x: f32, y: f32, theme_count: usize, ui: &UiState) -> Hit {
-    hover_hit_for(
-        view,
-        x,
-        y,
-        theme_count,
-        ui,
-        FOOTER_SETTINGS_MIN_W,
-        CHECK_UPDATE_MIN_W,
-    )
+    hover_hit_with_metrics(view, x, y, theme_count, ui, UiMetrics::default())
 }
 
 /// Localized hit-testing using the same measured widths as the renderer.
@@ -697,6 +794,23 @@ pub fn hover_hit_for(
     footer_settings_width: f32,
     check_update_width: f32,
 ) -> Hit {
+    let metrics = UiMetrics {
+        footer_settings_w: footer_settings_width,
+        check_update_w: check_update_width,
+        ..UiMetrics::default()
+    };
+    hover_hit_with_metrics(view, x, y, theme_count, ui, metrics)
+}
+
+/// Hit-testing with the exact measured button widths shared with rendering.
+pub fn hover_hit_with_metrics(
+    view: View,
+    x: f32,
+    y: f32,
+    theme_count: usize,
+    ui: &UiState,
+    metrics: UiMetrics,
+) -> Hit {
     if ui.banner_error.is_some() {
         let (banner, close) = error_banner_layout();
         if close.contains(x, y) {
@@ -706,14 +820,14 @@ pub fn hover_hit_for(
             return Hit::None;
         }
     }
-    let header = header_layout();
+    let header = header_layout_for(metrics.restore_w);
     if header.restore.contains(x, y) {
         return Hit::RestoreButton;
     }
     if header.rect.contains(x, y) {
         return Hit::None;
     }
-    let footer = footer_layout_for(ui.update_icon_visible(), footer_settings_width);
+    let footer = footer_layout_for(ui.update_icon_visible(), metrics.footer_settings_w);
     if footer.quit.contains(x, y) {
         return Hit::FooterQuit;
     }
@@ -727,7 +841,7 @@ pub fn hover_hit_for(
     }
     match view {
         View::Main => {
-            let layout = main_layout(theme_count, ui.grid_scroll);
+            let layout = main_layout_for(theme_count, ui.grid_scroll, metrics.size_reset_w);
             if layout.grid_viewport.contains(x, y) {
                 for (idx, tile) in layout.tiles.iter().enumerate() {
                     if tile.contains(x, y) {
@@ -755,7 +869,7 @@ pub fn hover_hit_for(
             if y < HEADER_HEIGHT || y > HEADER_HEIGHT + BODY_HEIGHT {
                 return Hit::None;
             }
-            let l = settings_layout_for(ui.settings_scroll, check_update_width);
+            let l = settings_layout_for(ui.settings_scroll, metrics.check_update_w);
             if l.scrollbar_track.contains(x, y) {
                 return Hit::SettingsScrollbar;
             }
@@ -1031,19 +1145,26 @@ mod tests {
 
     #[test]
     fn footer_settings_width_adapts_to_measured_label_and_keeps_chinese_width() {
-        // Chinese label ("设置", ~21 px) stays on the original 70 px button.
-        assert_eq!(footer_settings_width(21.0), 70.0);
-        assert_eq!(footer_settings_width(0.0), 70.0);
-        // English "Settings" (~40 px) grows just enough to keep 26 left + 4 right.
+        // Prototype .foot-btn: 7 left pad + 13 icon + 4 gap + text + 7 right pad
+        // + 2 px border = 33 + text (no 70 px floor from round 1).
+        assert_eq!(footer_settings_width(21.0), 54.0);
+        assert_eq!(footer_settings_width(0.0), 33.0);
+        assert_eq!(
+            FOOTER_SETTINGS_PAD_X + FOOTER_SETTINGS_ICON + FOOTER_SETTINGS_GAP + FOOTER_SETTINGS_PAD_X,
+            31.0
+        );
+        assert_eq!(BUTTON_BORDER_X, 2.0);
+        assert_eq!(FOOTER_SETTINGS_TEXT_X, 24.0);
+        // English "Settings" (~40 px) grows to 33 + 40.4 = 73.4 -> 74 px.
         let english_w = footer_settings_width(40.4);
-        assert_eq!(english_w, 72.0);
-        assert_eq!(footer_settings_width(43.0), 74.0);
+        assert_eq!(english_w, 74.0);
+        assert_eq!(footer_settings_width(43.0), 76.0);
 
-        let default = footer_layout_for(false, FOOTER_SETTINGS_MIN_W);
+        let default = footer_layout_for(false, footer_settings_width(21.0));
         let english = footer_layout_for(false, english_w);
         assert_eq!(english.settings.x + english.settings.w, WINDOW_WIDTH - 10.0);
         assert_eq!(english.settings.w, english_w);
-        assert_eq!(default.settings.w, 70.0);
+        assert_eq!(default.settings.w, 54.0);
         // The update icon keeps its 10 px gap and shifts left with the wider
         // Settings button.
         let with_update = footer_layout_for(true, english_w);
@@ -1053,6 +1174,7 @@ mod tests {
         assert!(default.quit.right() < english.settings.x);
 
         let ui = UiState::default();
+        let default_check_w = UiMetrics::default().check_update_w;
         assert_eq!(
             hover_hit_for(
                 View::Main,
@@ -1061,7 +1183,7 @@ mod tests {
                 8,
                 &ui,
                 english_w,
-                CHECK_UPDATE_MIN_W,
+                default_check_w,
             ),
             Hit::FooterSettings
         );
@@ -1074,7 +1196,7 @@ mod tests {
                 8,
                 &ui,
                 english_w,
-                CHECK_UPDATE_MIN_W,
+                default_check_w,
             ),
             Hit::None
         );
@@ -1082,13 +1204,14 @@ mod tests {
 
     #[test]
     fn check_update_button_width_adapts_without_squeezing_update_text() {
-        assert_eq!(check_update_width(42.0), 82.0);
-        assert_eq!(check_update_width(0.0), 82.0);
+        // Prototype .primary-btn: 11px left pad + text + 11px right pad + 2px border.
+        assert_eq!(check_update_width(42.0), 66.0);
+        assert_eq!(check_update_width(0.0), 24.0);
         let long_w = check_update_width(86.0);
         assert_eq!(long_w, 110.0);
         let default_layout = settings_layout(0.0);
         let wide_layout = settings_layout_for(0.0, long_w);
-        assert_eq!(default_layout.check_update.w, 82.0);
+        assert_eq!(default_layout.check_update.w, 66.0);
         assert_eq!(wide_layout.check_update.w, long_w);
         assert_eq!(
             wide_layout.check_update.right(),
@@ -1106,6 +1229,7 @@ mod tests {
             ui
         };
         let lower = settings_layout_for(320.0, long_w);
+        let default_footer_w = UiMetrics::default().footer_settings_w;
         assert_eq!(
             hover_hit_for(
                 View::Settings,
@@ -1113,7 +1237,7 @@ mod tests {
                 lower.check_update.y + 2.0,
                 8,
                 &scrolled,
-                FOOTER_SETTINGS_MIN_W,
+                default_footer_w,
                 long_w,
             ),
             Hit::CheckUpdate
@@ -1125,8 +1249,8 @@ mod tests {
                 lower.check_update.y + 2.0,
                 8,
                 &scrolled,
-                FOOTER_SETTINGS_MIN_W,
-                CHECK_UPDATE_MIN_W,
+                default_footer_w,
+                default_layout.check_update.w,
             ),
             Hit::None
         );
@@ -1138,6 +1262,69 @@ mod tests {
             "Download Update"
         );
         assert_eq!(update_button_label(Language::Zh, &UpdateUi::Failed), "重试");
+    }
+
+    #[test]
+    fn restore_btn_width_matches_prototype_formula_and_uses_same_hit_rect() {
+        // Prototype .restore-btn: 8 left pad + 11 icon + 4 gap + bold 10.5 text
+        // + 10 right pad + 2 border = 35 + text; right margin stays 14, height 28.
+        assert_eq!(restore_width(62.0), 97.0);
+        assert_eq!(restore_width(0.0), 35.0);
+        assert_eq!(RESTORE_TEXT_X, 23.0);
+        let layout = header_layout_for(restore_width(62.0));
+        assert_eq!(layout.restore.w, 97.0);
+        assert_eq!(layout.restore.h, 28.0);
+        assert_eq!(layout.restore.right(), WINDOW_WIDTH - 14.0);
+        // English "Restore System" longer than Chinese -> wider box anchored right.
+        let wider = header_layout_for(restore_width(80.0));
+        assert_eq!(wider.restore.w, 115.0);
+        assert_eq!(wider.restore.right(), WINDOW_WIDTH - 14.0);
+        assert!(wider.restore.x < layout.restore.x);
+
+        let ui = UiState::default();
+        let metrics = UiMetrics {
+            restore_w: wider.restore.w,
+            ..UiMetrics::default()
+        };
+        let inside_left = (wider.restore.x + 2.0, wider.restore.y + 10.0);
+        assert_eq!(
+            hover_hit_with_metrics(View::Main, inside_left.0, inside_left.1, 8, &ui, metrics),
+            Hit::RestoreButton
+        );
+        // Just left of the wider button is outside (would have been inside 106 px? check).
+        let outside_left = wider.restore.x - 2.0;
+        assert_eq!(
+            hover_hit_with_metrics(View::Main, outside_left, wider.restore.y + 10.0, 8, &ui, metrics),
+            Hit::None
+        );
+    }
+
+    #[test]
+    fn size_reset_width_adapts_to_label_and_keeps_right_alignment() {
+        // max(58, text + 14 padding + 2 border): Chinese keeps the accepted
+        // 58 px pill, English "Reset 1.0×" grows past it.
+        assert_eq!(size_reset_width(24.0), 58.0);
+        assert_eq!(size_reset_width(42.0), 58.0);
+        assert_eq!(size_reset_width(0.0), 58.0);
+        assert_eq!(size_reset_width(55.0), 71.0);
+        let layout = main_layout_for(8, 0.0, 58.0);
+        assert_eq!(layout.size_reset.w, 58.0);
+        assert_eq!(layout.size_reset.h, 24.0);
+        assert_eq!(layout.size_reset.right(), layout.size_card.right() - 12.0);
+        let english = main_layout_for(8, 0.0, size_reset_width(55.0));
+        assert_eq!(english.size_reset.w, 71.0);
+        assert_eq!(layout.size_reset.right(), english.size_reset.right());
+
+        let ui = UiState::default();
+        let metrics = UiMetrics {
+            size_reset_w: 71.0,
+            ..UiMetrics::default()
+        };
+        let p = (english.size_reset.x + 2.0, english.size_reset.y + 4.0);
+        assert_eq!(
+            hover_hit_with_metrics(View::Main, p.0, p.1, 8, &ui, metrics),
+            Hit::SizeReset
+        );
     }
 
     #[test]

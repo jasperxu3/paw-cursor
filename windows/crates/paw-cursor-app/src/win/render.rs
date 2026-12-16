@@ -4,8 +4,10 @@ use super::gdi::{Align, Painter};
 use super::{App, APP_ICON_48};
 use crate::palette::{rgba, Palette};
 use crate::ui::{
-    error_banner_layout, footer_layout_for, format_popper, header_layout, main_layout,
-    settings_layout_for, slider_x_for_pt, update_button_label, Rect, UpdateUi, View,
+    error_banner_layout, footer_layout_for, format_popper, header_layout_for, main_layout_for,
+    settings_layout_for, size_reset_label, slider_x_for_pt, update_button_label, Rect, UpdateUi,
+    View, FOOTER_SETTINGS_ICON, FOOTER_SETTINGS_PAD_X, FOOTER_SETTINGS_TEXT_X, RESTORE_PAD_RIGHT,
+    RESTORE_TEXT_X,
 };
 use paw_cursor_core::{theme_display_name, tr, Language};
 use windows_sys::Win32::Graphics::Gdi::HDC;
@@ -56,7 +58,7 @@ pub fn render_panel(app: &App, hdc: HDC, width_px: i32, height_px: i32) {
 }
 
 fn draw_header(app: &App, p: &Painter, pal: &Palette, lang: Language, font: &str, d_font: &str) {
-    let h = header_layout();
+    let h = header_layout_for(app.metrics.restore_w);
     p.fill_rect(0.0, 0.0, 330.0, h.rect.h, pal.bg);
     p.text("Paw Cursor", h.brand.x, h.brand.y, h.brand.w, h.brand.h, 14.0, pal.text, true, Align::Left, d_font);
 
@@ -89,17 +91,33 @@ fn draw_header(app: &App, p: &Painter, pal: &Palette, lang: Language, font: &str
     };
     p.fill_round_rect(r.x, r.y, r.w, r.h, r.h / 2.0, fill);
     p.stroke_round_rect(r.x, r.y, r.w, r.h, r.h / 2.0, border, 1.0);
-    // Small reset icon.
+    // Small 11px reset icon, laid out in the prototype content flow:
+    // 8px left pad -> 11px icon -> 4px gap -> 10.5px bold text -> 10px right pad.
     let ix = r.x + 8.0;
     let iy = r.y + 9.5;
     p.arc(ix, iy, 9.0, 9.0, 30.0, 290.0, fg, 1.5);
     p.line(ix + 8.8, iy + 0.4, ix + 8.8, iy + 4.2, fg, 1.5);
     p.line(ix + 8.8, iy + 0.4, ix + 5.2, iy + 0.4, fg, 1.5);
-    p.text(label, r.x + 20.0, r.y, r.w - 26.0, r.h, 10.2, fg, true, Align::Left, font);
+    p.text(
+        label,
+        r.x + RESTORE_TEXT_X,
+        r.y,
+        (r.w - RESTORE_TEXT_X - RESTORE_PAD_RIGHT).max(0.0),
+        r.h,
+        10.5,
+        fg,
+        true,
+        Align::Left,
+        font,
+    );
 }
 
 fn draw_main(app: &App, p: &Painter, pal: &Palette, lang: Language, font: &str, d_font: &str) {
-    let layout = main_layout(app.catalog.themes.len(), app.ui.grid_scroll);
+    let layout = main_layout_for(
+        app.catalog.themes.len(),
+        app.ui.grid_scroll,
+        app.metrics.size_reset_w,
+    );
     let system = !app.session.active;
     let lang_name = |id: &str, manifest_name: &str| -> String {
         theme_display_name(id, manifest_name, lang).to_string()
@@ -284,11 +302,7 @@ fn draw_main(app: &App, p: &Painter, pal: &Palette, lang: Language, font: &str, 
     let rr = layout.size_reset;
     p.fill_round_rect(rr.x, rr.y, rr.w, rr.h, 8.0, pal.card);
     p.stroke_round_rect(rr.x, rr.y, rr.w, rr.h, 8.0, pal.border_strong, 1.0);
-    let reset_label = if lang == Language::En {
-        format!("{} {}", tr(lang, "size.reset.word"), tr(lang, "size.reset.pt"))
-    } else {
-        tr(lang, "size.reset.pt").to_string()
-    };
+    let reset_label = size_reset_label(lang);
     p.text(&reset_label, rr.x, rr.y, rr.w, rr.h, 9.2, pal.text2, true, Align::Center, mono_font());
 
     let track = layout.slider_track;
@@ -447,7 +461,7 @@ mod tests {
 }
 
 fn draw_footer(app: &App, p: &Painter, pal: &Palette, lang: Language, font: &str) {
-    let f = footer_layout_for(app.ui.update_icon_visible(), app.footer_settings_w);
+    let f = footer_layout_for(app.ui.update_icon_visible(), app.metrics.footer_settings_w);
     p.fill_rect(f.rect.x, f.rect.y, f.rect.w, f.rect.h, pal.footer);
     p.line(f.rect.x, f.rect.y + 0.5, f.rect.right(), f.rect.y + 0.5, pal.border, 1.0);
 
@@ -500,7 +514,7 @@ fn draw_footer(app: &App, p: &Painter, pal: &Palette, lang: Language, font: &str
     };
     p.fill_round_rect(s.x, s.y, s.w, s.h, 9.0, bg);
     p.stroke_round_rect(s.x, s.y, s.w, s.h, 9.0, border, 1.0);
-    let gx = s.x + 16.0;
+    let gx = s.x + FOOTER_SETTINGS_PAD_X + FOOTER_SETTINGS_ICON / 2.0;
     let gy = s.y + s.h / 2.0;
     p.stroke_circle(gx, gy, 3.4, fg, 1.5);
     p.fill_circle(gx, gy, 1.2, fg);
@@ -515,12 +529,25 @@ fn draw_footer(app: &App, p: &Painter, pal: &Palette, lang: Language, font: &str
             1.4,
         );
     }
-    p.text(tr(lang, "foot.settings.label"), s.x + 26.0, s.y, s.w - 30.0, s.h, 10.5, fg, active, Align::Left, font);
+    p.text(
+        tr(lang, "foot.settings.label"),
+        s.x + FOOTER_SETTINGS_TEXT_X,
+        s.y,
+        (s.w - FOOTER_SETTINGS_TEXT_X - FOOTER_SETTINGS_PAD_X).max(0.0),
+        s.h,
+        10.5,
+        fg,
+        // Keep the accepted look: Regular when inactive, Bold when active.
+        // Width is always measured with Bold so toggling active never jumps.
+        active,
+        Align::Left,
+        font,
+    );
 
 }
 
 fn draw_settings(app: &App, p: &Painter, pal: &Palette, lang: Language, font: &str, d_font: &str) {
-    let l = settings_layout_for(app.ui.settings_scroll, app.check_update_w);
+    let l = settings_layout_for(app.ui.settings_scroll, app.metrics.check_update_w);
     p.set_clip_rect(0.0, 56.0, 330.0, crate::ui::BODY_HEIGHT);
 
     let group_label = |key: &str, card_top: f32| {
@@ -785,15 +812,14 @@ fn draw_segmented_pair(
     }
 }
 
-fn draw_error_banner(app: &App, p: &Painter, pal: &Palette, lang: Language, font: &str) {
+fn draw_error_banner(app: &App, p: &Painter, pal: &Palette, _lang: Language, font: &str) {
     let Some(message) = app.ui.banner_error.as_deref() else {
         return;
     };
     let (banner, close) = error_banner_layout();
     p.fill_round_rect(banner.x, banner.y, banner.w, banner.h, 12.0, pal.danger_soft);
     p.stroke_round_rect(banner.x, banner.y, banner.w, banner.h, 12.0, pal.danger_border, 1.0);
-    let text = format!("{}{}", tr(lang, "error.prefix"), message);
-    p.text(&text, banner.x + 10.0, banner.y, banner.w - 34.0, banner.h, 10.0, pal.danger, true, Align::Left, font);
+    p.text(message, banner.x + 10.0, banner.y, banner.w - 34.0, banner.h, 10.0, pal.danger, true, Align::Left, font);
     p.text("×", close.x, close.y, close.w, close.h, 13.0, pal.danger, false, Align::Center, font);
 }
 

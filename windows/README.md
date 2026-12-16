@@ -18,7 +18,7 @@ Windows 10/11 x64 的 Rust 原生实现（不依赖 Electron/WebView2/.NET，绿
 - **托盘交互**：左键展开/收起；右键原生菜单「打开小视窗 / 还原系统鼠标 / 退出应用」严格配 `SetForegroundWindow` + `PostMessageW(WM_NULL)`。失焦 `WM_ACTIVATE(WA_INACTIVE)` 自动隐藏并带 ~200 ms 防反跳；按 `Esc` 收起。弹窗用 `Shell_NotifyIconGetRect` + `MonitorFromPoint` + `GetDpiForMonitor` + `rcWork` 钳位，关闭后释放预览缓存与双缓冲位图。
 - **柔白/暖炭暗色小视窗（GDI+ 抗锯齿双缓冲）**：逻辑宽 `330 px`、总高 `570 px`，主页↔设置页顶栏/中区/底栏严格锁定 0px 抖动；顶栏两行无 Logo + 右上还原按钮（活跃会话期间即使自定义目录被删也可点）；实时预览舞台按 `alpha > 8` 像素包围盒光学居中（保留 `link` 相对 `arrow` 真实缩小比例），支持 6 态微胶囊、系统鼠标态固定居中经典 Windows 白底黑边箭头且 6 态灰显；4×2 猫爪卡片网格；滑块跟随 Popper 气泡（`0.75× · 24 pt`）；左下低调退出应用 + 右下设置按钮（再点返回主页）；更新图标按钮仅在后台静默检测确认有可用新版本时显示（与设置按钮保持 `10px` 间距，带暖杏红点，hover 浮出「软件更新 / Check Updates」，点击直接打开下载页），无更新、初始态、检查中、已是最新或失败时彻底隐藏且不可点击。
 - **设置页（固定同高、滚轮/拖动纵向滚动）**：开机自启（`HKCU\...\Run\PawCursor` 严格双引号包裹路径，打开面板时自动同步移动后的 exe 路径）、退出时保留（默认开；关闭则退出/注销前还原并清空选择）、外观浅/暗、中/English 实时切换、自定义目录（先 `create_dir_all` 再打开资源管理器）、稳定版/测试版通道、问题反馈 `jasperxu3@gmail.com`（邮件/复制邮箱）、最底部居中纯白底彩色 App Logo + `Paw Cursor` + `by Meowhile` + 版本号。
-- **后台串行执行与并发防护**：所有 `.cur`/`.ani` 写入、注册表（光标 17 槽位 + Run 键）与 `SystemParametersInfoW(SPI_SETCURSORS, 0, NULL, SPIF_UPDATEINIFILE)`（成功后再用 `SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, SPI_SETCURSORS, …, 1000 ms)` 尽力广播，广播失败忽略）都在单一后台线程按递增 `op_gen` 执行；写注册表前复核 `op_gen` 未过期。滑块 150 ms 防抖；切换/还原/退出立即取消待执行防抖；`WM_QUERYENDSESSION`/`WM_ENDSESSION` 在关闭保留时递增 `op_gen` 等事务结束再还原。禁用 `std::fs::canonicalize()` 的 `\\?\` 路径。
+- **后台串行执行与并发防护**：所有 `.cur`/`.ani` 写入、注册表（光标 17 槽位 + Run 键）与 `SystemParametersInfoW(SPI_SETCURSORS, 0, NULL, SPIF_UPDATEINIFILE)`（成功后再用 `SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, SPI_SETCURSORS, …, 1000 ms)` 尽力广播，广播失败忽略）都在单一后台线程按递增 `op_gen` 执行；写注册表前先对 12 个导出文件做 `LoadImageW(IMAGE_CURSOR)` 预检，失败即中止且不写注册表；`SPI_SETCURSORS` 返回 FALSE 时先用 `fWinIni=0` 重试一次，仍失败才改用槽位 `LoadImageW` + `SetSystemCursor(hcur, OCR_*)` 后备，所有有文件可加载的槽位成功即算刷新成功（restore 时空槽位且无系统默认文件如 IBeam/crosshair 记 warning 跳过，不算失败），只要有一个槽位失败就回滚；每次 apply/restore 与失败步骤写入 `%LOCALAPPDATA%\PawCursor\logs\paw-cursor.log`（超 256 KB 轮转为 `.1`）。写注册表前复核 `op_gen` 未过期。滑块 150 ms 防抖；切换/还原/退出立即取消待执行防抖；`WM_QUERYENDSESSION`/`WM_ENDSESSION` 在关闭保留时递增 `op_gen` 等事务结束再还原。禁用 `std::fs::canonicalize()` 的 `\\?\` 路径。
 - **自定义猫爪热加载**：每次展开小视窗重扫 `%LOCALAPPDATA%\PawCursor\Themes\`；损坏目录跳过，不影响内置 8 套与当前会话。
 
 > **Mac / Windows 等待动画分工**：Mac 每套皮肤使用本猫专属的 24 帧 `wait`（52 ms/帧、四档倍率，原生循环）；Windows 内置 8 套皮肤统一使用 `art/wait-chain/` 的 126 帧 6 猫接力等待光标（31.25 ms/帧、64×64 `@2x`，8 套共用一份），在 `paw-cursor-core/build.rs` 编译期核对 126 帧齐全与尺寸后嵌入，内置资源总计仍 ≤ 1 MiB。
@@ -30,6 +30,7 @@ Windows 下的数据目录为 `%LOCALAPPDATA%\PawCursor\`：
 - `backup.json`：首次换肤时对原注册表 `Scheme Source`、`(Default)` 与 17 槽位的完整快照（活跃会话期间不覆写原快照字段）；
 - `config.json`：`selected_theme_id`、`cursor_scale`（默认 `1.0`）、`keep_cursor_on_quit`（默认 `true`）、`appearance_mode`（`light`/`dark`，默认 `light`）、`language`（`zh`/`en`，默认 `zh`）、`update_channel`（`stable`/`beta`，默认 `stable`）；旧版配置缺少新字段时自动取默认值；
 - `Active\gen-<unix_ms>-<pid>-<seq>\`：本次生成的 12 个 `.cur`/`.ani` 文件；
+- `logs\paw-cursor.log`：apply/restore 起止与失败诊断日志（追加写，超过 256 KiB 轮转为 `paw-cursor.log.1`，只保留一份旧文件；日志写入失败会被忽略，不影响主流程）；
 - `Themes\<dir>\`：自定义猫爪目录（`paw.json + PNG`，最低要求 `paw.json` 有效且包含 `arrow` 与可用 PNG，其余 11 种缺失时回退 `arrow`）。
 
 ## 命令行用法
@@ -62,7 +63,7 @@ paw-cursor-cli.exe restore
 export PATH="$HOME/.cargo/bin:$PATH"
 export CARGO_TARGET_DIR="$PWD/.run/windows-tray-app/target"
 
-# 全 workspace 单测（核心 + CLI + App 纯 UI/布局/色板逻辑；共 107 项）
+# 全 workspace 单测（核心 + CLI + App 纯 UI/布局/色板逻辑；共 130 项）
 cargo test --manifest-path windows/Cargo.toml --workspace
 
 # Windows 目标静态检查（验证全部 Win32 / GDI+ / WinHTTP 代码与 windows-sys features）

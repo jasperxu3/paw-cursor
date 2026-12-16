@@ -20,17 +20,34 @@ pub const WM_APP_EVENT: u32 = WM_APP + 3;
 pub const WM_APP_SHOW: u32 = WM_APP + 1;
 pub const WM_APP_TRAY: u32 = WM_APP + 2;
 
+/// Cursor operation failure carried to the UI thread with its Win32 error
+/// code (when available) for the concise one-line error banner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppError {
+    pub message: String,
+    pub code: Option<u32>,
+}
+
+impl AppError {
+    fn from_error(err: paw_cursor_core::CoreError) -> Self {
+        Self {
+            message: err.to_string(),
+            code: err.code(),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum AppEvent {
     ApplyDone {
         ticket: u64,
         theme_id: String,
         scale: f64,
-        error: Option<String>,
+        error: Option<AppError>,
     },
     RestoreDone {
         ticket: u64,
-        error: Option<String>,
+        error: Option<AppError>,
     },
     AutostartDone {
         enable: bool,
@@ -92,7 +109,7 @@ fn run_apply(
     if gen.load(Ordering::SeqCst) != ticket {
         return None;
     }
-    let mut registry = WindowsCursorRegistry::new();
+    let mut registry = WindowsCursorRegistry::with_data_root(root);
     let result = apply_theme_checked(
         theme,
         scale,
@@ -109,12 +126,12 @@ fn run_apply(
         ticket,
         theme_id: theme.id.clone(),
         scale: scale.value(),
-        error: result.err().map(|err| err.to_string()),
+        error: result.err().map(AppError::from_error),
     })
 }
 
-fn run_restore(root: &PathBuf, report_missing: bool) -> Option<String> {
-    let mut registry = WindowsCursorRegistry::new();
+fn run_restore(root: &PathBuf, report_missing: bool) -> Option<AppError> {
+    let mut registry = WindowsCursorRegistry::with_data_root(root);
     match restore_theme(root, &mut registry) {
         Ok(_) => None,
         Err(err) => {
@@ -125,14 +142,14 @@ fn run_restore(root: &PathBuf, report_missing: bool) -> Option<String> {
             {
                 None
             } else {
-                Some(message)
+                Some(AppError::from_error(err))
             }
         }
     }
 }
 
-fn run_autostart(enable: bool, exe_path: &str) -> Option<String> {
-    let mut registry = WindowsCursorRegistry::new();
+fn run_autostart(root: &PathBuf, enable: bool, exe_path: &str) -> Option<String> {
+    let mut registry = WindowsCursorRegistry::with_data_root(root);
     let result = if enable {
         let command = format_run_command(exe_path);
         registry.write_string(RUN_SUBKEY, RUN_VALUE_NAME, RegStringKind::RegSz, &command)
@@ -168,7 +185,7 @@ pub fn spawn_worker(
                     push_event(&events, hwnd, AppEvent::RestoreDone { ticket, error });
                 }
                 WorkerCmd::SetAutostart { enable, exe_path } => {
-                    let error = run_autostart(enable, &exe_path);
+                    let error = run_autostart(&root, enable, &exe_path);
                     push_event(&events, hwnd, AppEvent::AutostartDone { enable, error });
                 }
                 WorkerCmd::Shutdown { restore, reply } => {

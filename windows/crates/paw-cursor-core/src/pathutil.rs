@@ -16,6 +16,44 @@ pub fn strip_verbatim_prefix_path(path: &Path) -> String {
     strip_verbatim_prefix(&path.to_string_lossy())
 }
 
+/// Expand Windows-style `%VAR%` environment references in registry cursor
+/// paths. Unknown variables are left untouched like ExpandEnvironmentStringsW.
+pub fn expand_env_vars(input: &str) -> String {
+    expand_env_vars_with(input, |name| std::env::var(name).ok())
+}
+
+pub fn expand_env_vars_with<F>(input: &str, lookup: F) -> String
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('%') else {
+            out.push('%');
+            rest = after;
+            continue;
+        };
+        let name = &after[..end];
+        if !name.is_empty() {
+            if let Some(value) = lookup(name) {
+                out.push_str(&value);
+                rest = &after[end + 1..];
+                continue;
+            }
+        }
+        // Keep the original `%NAME%` token when the variable is unknown.
+        out.push('%');
+        out.push_str(name);
+        out.push('%');
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -41,5 +79,24 @@ mod tests {
         assert_eq!(strip_verbatim_prefix(r"C:\Windows\Cursors"), r"C:\Windows\Cursors");
         assert_eq!(strip_verbatim_prefix("relative/path.png"), "relative/path.png");
         assert_eq!(strip_verbatim_prefix(""), "");
+    }
+
+    #[test]
+    fn expands_known_env_vars_and_preserves_unknown_tokens() {
+        let expanded = expand_env_vars_with(
+            r"%SystemRoot%\Cursors\aero_arrow.cur;%UNKNOWN%\x",
+            |name| match name {
+                "SystemRoot" => Some(r"C:\Windows".to_string()),
+                _ => None,
+            },
+        );
+        assert_eq!(
+            expanded,
+            r"C:\Windows\Cursors\aero_arrow.cur;%UNKNOWN%\x"
+        );
+        assert_eq!(
+            expand_env_vars_with("no vars", |_| Some("x".into())),
+            "no vars"
+        );
     }
 }

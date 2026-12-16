@@ -319,6 +319,49 @@ mod tests {
     }
 
     #[test]
+    fn missing_config_file_defaults_to_chinese() {
+        let dir = temp_dir("missing-zh");
+        let path = dir.join("config.json");
+        let loaded = Config::load(&path);
+        assert_eq!(loaded.language, Language::Zh);
+        assert_eq!(loaded, Config::default());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn config_missing_language_field_defaults_to_chinese() {
+        let dir = temp_dir("missing-language");
+        let path = dir.join("config.json");
+        fs::write(
+            &path,
+            br#"{"selected_theme_id":"orange","cursor_scale":0.75,"keep_cursor_on_quit":false}"#,
+        )
+        .unwrap();
+        let loaded = Config::load(&path);
+        assert_eq!(loaded.language, Language::Zh);
+        assert_eq!(loaded.selected_theme_id.as_deref(), Some("orange"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn invalid_language_value_defaults_to_chinese() {
+        let dir = temp_dir("invalid-language");
+        let path = dir.join("config.json");
+        for raw in [
+            br#"{"selected_theme_id":"black","language":"fr"}"#.as_slice(),
+            br#"{"selected_theme_id":"black","language":""}"#.as_slice(),
+            br#"{"selected_theme_id":"black","language":null}"#.as_slice(),
+            br#"{"selected_theme_id":"black","language":123}"#.as_slice(),
+            b"{ broken",
+        ] {
+            fs::write(&path, raw).unwrap();
+            let loaded = Config::load(&path);
+            assert_eq!(loaded.language, Language::Zh, "raw={}", String::from_utf8_lossy(raw));
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn new_preferences_round_trip_and_invalid_values_fall_back() {
         let dir = temp_dir("prefs");
         let path = dir.join("config.json");

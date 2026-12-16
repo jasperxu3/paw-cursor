@@ -65,6 +65,26 @@ pub fn tr<'a>(lang: Language, key: &'a str) -> &'a str {
     }
 }
 
+/// One-line error banner text for apply/restore failures: put the key
+/// information first (operation + Win32 error code when known), then the log
+/// hint before the potentially long detail so it is never truncated away.
+pub fn format_cursor_failure(
+    lang: Language,
+    restore: bool,
+    code: Option<u32>,
+    detail: &str,
+) -> String {
+    let head = tr(lang, if restore { "error.restore" } else { "error.apply" });
+    let hint = tr(lang, "error.details.log");
+    let detail = detail.trim().trim_end_matches(['。', '.', ';', '；']);
+    match (lang, code) {
+        (Language::Zh, Some(code)) => format!("{head}（错误 {code}，{hint}）：{detail}"),
+        (Language::Zh, None) => format!("{head}（{hint}）：{detail}"),
+        (Language::En, Some(code)) => format!("{head} (error {code}, {hint}): {detail}"),
+        (Language::En, None) => format!("{head} ({hint}): {detail}"),
+    }
+}
+
 #[rustfmt::skip]
 fn zh<'a>(key: &'a str) -> &'a str {
     match key {
@@ -154,6 +174,9 @@ fn zh<'a>(key: &'a str) -> &'a str {
         "ctx.restore" => "还原系统鼠标",
         "ctx.quit" => "退出应用",
         "error.prefix" => "操作失败：",
+        "error.apply" => "换肤失败",
+        "error.restore" => "还原失败",
+        "error.details.log" => "详情见日志",
         "banner.update" => "软件更新",
         _ => key,
     }
@@ -248,6 +271,9 @@ fn en<'a>(key: &'a str) -> &'a str {
         "ctx.restore" => "Restore System",
         "ctx.quit" => "Quit App",
         "error.prefix" => "Operation failed: ",
+        "error.apply" => "Apply failed",
+        "error.restore" => "Restore failed",
+        "error.details.log" => "see log for details",
         "banner.update" => "Check Updates",
         _ => key,
     }
@@ -321,5 +347,29 @@ mod tests {
         assert_eq!(theme_display_name("orange", "Ignored", Language::Zh), "橘猫爪");
         assert_eq!(theme_display_name("orange", "Ignored", Language::En), "Orange Tabby");
         assert_eq!(theme_display_name("my-paw", "My Paw", Language::En), "My Paw");
+    }
+
+    #[test]
+    fn cursor_failure_banner_puts_operation_and_error_code_first() {
+        assert_eq!(
+            format_cursor_failure(Language::Zh, false, Some(87), "光标文件加载失败"),
+            "换肤失败（错误 87，详情见日志）：光标文件加载失败"
+        );
+        assert_eq!(
+            format_cursor_failure(Language::Zh, true, Some(5), "访问被拒绝；"),
+            "还原失败（错误 5，详情见日志）：访问被拒绝"
+        );
+        assert_eq!(
+            format_cursor_failure(Language::En, false, Some(87), "cursor load failed"),
+            "Apply failed (error 87, see log for details): cursor load failed"
+        );
+        assert_eq!(
+            format_cursor_failure(Language::En, true, None, "no backup"),
+            "Restore failed (see log for details): no backup"
+        );
+        assert_eq!(
+            format_cursor_failure(Language::Zh, false, None, "未知错误"),
+            "换肤失败（详情见日志）：未知错误"
+        );
     }
 }

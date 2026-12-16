@@ -1,6 +1,7 @@
 pub mod ani;
 pub mod config;
 pub mod cur;
+pub mod diagnostics;
 pub mod embedded;
 pub mod error;
 pub mod export;
@@ -33,7 +34,8 @@ pub use export::{
     validate_theme, ExportedFile,
 };
 pub use i18n::{
-    builtin_theme_name, builtin_theme_names, theme_display_name, tr, BUILTIN_NAMES,
+    builtin_theme_name, builtin_theme_names, format_cursor_failure, theme_display_name, tr,
+    BUILTIN_NAMES,
 };
 pub use icon::{encode_ico_from_rgba, encode_icon_dib};
 pub use image::{decode_png, render_canvas, resize_premultiplied, RenderedCanvas, RgbaImage};
@@ -43,7 +45,7 @@ pub use preview::{
     PREVIEW_STATES,
 };
 pub use manifest::{CursorSpec, HotSpot, PawManifest};
-pub use pathutil::strip_verbatim_prefix;
+pub use pathutil::{expand_env_vars, expand_env_vars_with, strip_verbatim_prefix};
 pub use registry::{
     active_dir, apply_theme, apply_theme_checked, backup_path, cleanup_generation_dirs,
     load_backup, next_gen_seq, restore_theme, save_backup, snapshot_registry, ApplyOptions,
@@ -57,7 +59,9 @@ pub use rules::{
 };
 pub use scale::{effective_content_size, hotspot_for_canvas, CursorScale};
 pub use slots::{
-    find_slot_def, SlotDef, CURSORS_SUBKEY, DEFAULT_VALUE_NAME, SCHEME_SOURCE_VALUE, SLOT_DEFS,
+    cursor_target_for_role, default_system_cursor_path, default_system_cursor_path_with_root,
+    find_slot_def, SlotCursorTarget, SlotDef, CURSORS_SUBKEY, DEFAULT_VALUE_NAME,
+    SCHEME_SOURCE_VALUE, SLOT_CURSOR_TARGETS, SLOT_DEFS,
 };
 pub use state::{
     format_run_command, op_is_current, quit_action, run_command_matches, should_restore_on_quit,

@@ -297,7 +297,8 @@ fn run_apply(target: &str, scale: CursorScale) -> Result<(), CoreError> {
     let root = data_root();
     let themes_root = root.join("Themes");
     let theme = resolve_theme(target, &themes_root)?;
-    let mut registry = paw_cursor_core::windows_registry::WindowsCursorRegistry::new();
+    let mut registry =
+        paw_cursor_core::windows_registry::WindowsCursorRegistry::with_data_root(&root);
     let outcome = apply_theme(&theme, scale, &root, &mut registry, ApplyOptions::default())
         .map_err(|err| CoreError::new(err.to_string()))?;
     let config_path = Config::path_in(&root);
@@ -326,7 +327,8 @@ fn run_apply(_target: &str, _scale: CursorScale) -> Result<(), CoreError> {
 #[cfg(windows)]
 fn run_restore() -> Result<(), CoreError> {
     let root = data_root();
-    let mut registry = paw_cursor_core::windows_registry::WindowsCursorRegistry::new();
+    let mut registry =
+        paw_cursor_core::windows_registry::WindowsCursorRegistry::with_data_root(&root);
     let outcome =
         restore_theme(&root, &mut registry).map_err(|err| CoreError::new(err.to_string()))?;
     println!(

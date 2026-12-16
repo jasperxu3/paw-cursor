@@ -1,11 +1,12 @@
+use crate::diagnostics;
 use crate::error::{CoreError, Result};
 use crate::export::export_theme_to_dir;
 use crate::fsutil::atomic_write;
-use crate::pathutil::strip_verbatim_prefix_path;
+use crate::pathutil::{expand_env_vars, strip_verbatim_prefix_path};
 use crate::scale::CursorScale;
 use crate::slots::{
-    ascii_eq_ignore_case, SlotDef, CURSORS_SUBKEY, DEFAULT_VALUE_NAME, SCHEME_SOURCE_VALUE,
-    SLOT_DEFS,
+    ascii_eq_ignore_case, default_system_cursor_path, SlotDef, CURSORS_SUBKEY,
+    DEFAULT_VALUE_NAME, SCHEME_SOURCE_VALUE, SLOT_DEFS,
 };
 use crate::theme::Theme;
 use serde::{Deserialize, Serialize};
@@ -61,9 +62,132 @@ pub trait CursorRegistry {
     ) -> Result<()>;
     fn write_dword(&mut self, subkey: &str, name: &str, value: u32) -> Result<()>;
     fn delete_value(&mut self, subkey: &str, name: &str) -> Result<()>;
-    /// Refresh system cursors (`SPI_SETCURSORS`). Returning Err keeps the
+
+    /// Preflight every generated `.cur`/`.ani` file before any registry write.
+    /// The Win32 implementation uses `LoadImageW(..., IMAGE_CURSOR, ...)` and
+    /// immediately destroys the handle; MockRegistry can simulate failures.
+    fn preflight_cursor_files(&mut self, files: &[PathBuf]) -> Result<()>;
+
+    /// Try `SystemParametersInfoW(SPI_SETCURSORS, ...)` only. `Ok(true)` means
+    /// the API reported success; `Ok(false)` means it returned FALSE and the
+    /// caller must run the per-slot `SetSystemCursor` fallback.
+    fn spi_set_cursors(&mut self) -> Result<bool>;
+
+    /// Install one system cursor slot from a file (fallback path).
+    /// Win32 implementation: `LoadImageW` + `SetSystemCursor(hcur, OCR_*)`.
+    fn install_system_cursor(&mut self, slot: &SlotDef, path: &Path) -> Result<()>;
+
+    /// Whether a fallback cursor file exists on disk. The Win32 implementation
+    /// checks the real filesystem; MockRegistry can simulate missing default
+    /// files so tests stay platform-independent.
+    fn fallback_file_exists(&self, path: &Path) -> bool {
+        path.is_file()
+    }
+
+    /// Record a skipped fallback slot: it is not a failure, only a warning.
+    fn note_fallback_skip(&mut self, root: &Path, slot: &SlotDef, reason: &str) {
+        log_fallback_skip(root, slot, reason);
+    }
+
+    /// Refresh system cursors. First tries SPI_SETCURSORS; when it returns
+    /// FALSE (including the fWinIni=0 retry inside `spi_set_cursors`), falls
+    /// back to loading and installing every slot that has a cursor file to
+    /// load. Slots whose restored value is empty and which have no Windows
+    /// default file (IBeam/crosshair) or whose default file is missing are
+    /// skipped with a warning instead of failing. Returning Err keeps the
     /// active backup flag set so restore can be retried safely.
-    fn refresh_cursors(&mut self) -> Result<()>;
+    fn refresh_cursors(&mut self, root: &Path) -> Result<()> {
+        if self.spi_set_cursors()? {
+            return Ok(());
+        }
+        let mut failed_slots: Vec<&'static str> = Vec::new();
+        let mut first_error: Option<CoreError> = None;
+        for slot in SLOT_DEFS {
+            let stored = match self.query_string(CURSORS_SUBKEY, slot.role) {
+                Ok(value) => value,
+                Err(err) => {
+                    failed_slots.push(slot.role);
+                    if first_error.is_none() {
+                        first_error = Some(err);
+                    }
+                    continue;
+                }
+            };
+            let raw = stored.map(|value| value.value).unwrap_or_default();
+            match resolve_fallback_cursor(&slot, &raw) {
+                FallbackCursor::Skip(reason) => self.note_fallback_skip(root, &slot, &reason),
+                FallbackCursor::Install(path) => {
+                    if let Err(err) = self.install_system_cursor(&slot, &path) {
+                        failed_slots.push(slot.role);
+                        if first_error.is_none() {
+                            first_error = Some(err);
+                        }
+                    }
+                }
+                FallbackCursor::Default(path) => {
+                    if self.fallback_file_exists(&path) {
+                        if let Err(err) = self.install_system_cursor(&slot, &path) {
+                            failed_slots.push(slot.role);
+                            if first_error.is_none() {
+                                first_error = Some(err);
+                            }
+                        }
+                    } else {
+                        self.note_fallback_skip(
+                            root,
+                            &slot,
+                            &format!(
+                                "default file not found ({}), relies on SPI reload / next logon",
+                                path.display()
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+        if let Some(first) = first_error {
+            let code = first.code();
+            return Err(CoreError::with_optional_code(
+                code,
+                format!(
+                    "fallback refresh failed for {}/{} slots ({}); first error: {first}",
+                    failed_slots.len(),
+                    SLOT_DEFS.len(),
+                    failed_slots.join(",")
+                ),
+            ));
+        }
+        Ok(())
+    }
+}
+
+enum FallbackCursor {
+    Install(PathBuf),
+    Default(PathBuf),
+    Skip(String),
+}
+
+fn resolve_fallback_cursor(slot: &SlotDef, raw_registry_value: &str) -> FallbackCursor {
+    let trimmed = raw_registry_value.trim().trim_matches('"');
+    if !trimmed.is_empty() {
+        return FallbackCursor::Install(PathBuf::from(expand_env_vars(trimmed)));
+    }
+    match default_system_cursor_path(slot.role) {
+        Some(path) => FallbackCursor::Default(path),
+        None => FallbackCursor::Skip(
+            "no default file, relies on SPI reload / next logon".to_string(),
+        ),
+    }
+}
+
+fn log_fallback_skip(root: &Path, slot: &SlotDef, reason: &str) {
+    diagnostics::log_warning(
+        root,
+        "refresh",
+        "fallback_skip",
+        &format!("slot={} skipped: {reason}", slot.role),
+        "",
+    );
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,7 +203,24 @@ pub enum MockValue {
 pub struct MockRegistry {
     keys: BTreeMap<String, Vec<(String, MockValue)>>,
     pub refresh_count: usize,
+    /// Fail the whole refresh (SPI stage) with a mock error.
     pub fail_refresh: bool,
+    /// Simulate SPI_SETCURSORS returning FALSE so the fallback path runs.
+    pub spi_fails: bool,
+    /// When `spi_fails` is true, simulate the fWinIni=0 retry succeeding.
+    pub spi_second_succeeds: bool,
+    /// Simulate one fallback slot failure: (slot role, Win32 error code).
+    pub fallback_fail_slot: Option<(String, u32)>,
+    pub fallback_install_count: usize,
+    pub installed_cursors: Vec<(String, String)>,
+    /// Default cursor file names that should be treated as missing.
+    pub missing_fallback_files: Vec<String>,
+    /// Fallback slots skipped (not failures) during refresh.
+    pub fallback_skipped_slots: Vec<String>,
+    /// Preflight simulation: (file name, Win32 error code).
+    pub fail_preflight_file: Option<(String, u32)>,
+    pub preflight_count: usize,
+    pub preflight_files: Vec<String>,
     pub fail_writes: bool,
     /// Total write/delete calls attempted so far.
     pub write_count: usize,
@@ -189,13 +330,69 @@ impl CursorRegistry for MockRegistry {
         Ok(())
     }
 
-    fn refresh_cursors(&mut self) -> Result<()> {
+    fn preflight_cursor_files(&mut self, files: &[PathBuf]) -> Result<()> {
+        self.preflight_count += 1;
+        self.preflight_files = files
+            .iter()
+            .map(|path| {
+                path.file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_else(|| path.to_string_lossy().to_string())
+            })
+            .collect();
+        if let Some((name, code)) = &self.fail_preflight_file {
+            let failed = files
+                .iter()
+                .find(|path| path.file_name().and_then(|value| value.to_str()) == Some(name.as_str()))
+                .map(|path| path.to_string_lossy().to_string())
+                .unwrap_or_else(|| name.clone());
+            return Err(CoreError::with_code(
+                *code,
+                format!("光标文件加载失败：{failed}（错误 {code}）"),
+            ));
+        }
+        Ok(())
+    }
+
+    fn spi_set_cursors(&mut self) -> Result<bool> {
         self.refresh_count += 1;
         if self.fail_refresh {
             Err("mock refresh failure".into())
+        } else if self.spi_fails {
+            Ok(self.spi_second_succeeds)
         } else {
-            Ok(())
+            Ok(true)
         }
+    }
+
+    fn install_system_cursor(&mut self, slot: &SlotDef, path: &Path) -> Result<()> {
+        self.fallback_install_count += 1;
+        self.installed_cursors
+            .push((slot.role.to_string(), path.to_string_lossy().to_string()));
+        if let Some((failed_role, code)) = &self.fallback_fail_slot {
+            if ascii_eq_ignore_case(failed_role, slot.role) {
+                return Err(CoreError::with_code(
+                    *code,
+                    format!("光标槽位 {} 设置失败：{}（错误 {code}）", slot.role, path.display()),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn fallback_file_exists(&self, path: &Path) -> bool {
+        let path_text = path.to_string_lossy().replace('/', "\\");
+        !self.missing_fallback_files.iter().any(|missing| {
+            ascii_eq_ignore_case(&path_text, missing)
+                || path_text
+                    .to_ascii_lowercase()
+                    .ends_with(&format!("\\{}", missing.to_ascii_lowercase()))
+        })
+    }
+
+    fn note_fallback_skip(&mut self, root: &Path, slot: &SlotDef, reason: &str) {
+        self.fallback_skipped_slots.push(slot.role.to_string());
+        log_fallback_skip(root, slot, reason);
     }
 }
 
@@ -395,11 +592,12 @@ fn create_generation_dir(
 
 /// Apply a theme with the mandatory order:
 /// 1. export files to a collision-free `Active/gen-<ms>-<pid>-<seq>/`;
-/// 2. snapshot registry into `backup.json` atomically if no active backup
+/// 2. preflight-load every exported `.cur`/`.ani` (abort before registry);
+/// 3. snapshot registry into `backup.json` atomically if no active backup
 ///    (never overwrite the original snapshot fields of an active backup);
-/// 3. write 17 slot paths + `Scheme Source = 0` + `(Default)` display name;
-/// 4. refresh cursors;
-/// 5. best-effort clean old `gen-*` directories.
+/// 4. write 17 slot paths + `Scheme Source = 0` + `(Default)` display name;
+/// 5. refresh cursors;
+/// 6. best-effort clean old `gen-*` directories.
 pub fn apply_theme(
     theme: &Theme,
     scale: CursorScale,
@@ -422,11 +620,80 @@ pub fn apply_theme_checked(
     options: ApplyOptions,
     is_current: &dyn Fn() -> bool,
 ) -> Result<ApplyOutcome> {
+    diagnostics::append_simple(
+        root,
+        "apply",
+        "start",
+        None,
+        &format!(
+            "theme={} name=\"{}\" scale={}",
+            theme.id,
+            diagnostics::escape_log_field(&theme.name),
+            scale.value()
+        ),
+    );
+    let result = apply_theme_inner(theme, scale, root, registry, options, is_current);
+    match &result {
+        Ok(outcome) => diagnostics::append_simple(
+            root,
+            "apply",
+            "end",
+            Some("ok"),
+            &format!(
+                "theme={} gen_dir=\"{}\"",
+                outcome.theme_id,
+                diagnostics::escape_log_field(&outcome.gen_dir.to_string_lossy())
+            ),
+        ),
+        Err(err) => diagnostics::append_simple(
+            root,
+            "apply",
+            "end",
+            Some("error"),
+            &format!("error=\"{}\"", diagnostics::escape_log_field(&err.to_string())),
+        ),
+    }
+    result
+}
+
+fn log_step_failure(
+    root: &Path,
+    op: &str,
+    step: &str,
+    err: &CoreError,
+    extra: &str,
+) {
+    diagnostics::log_failure(
+        root,
+        op,
+        step,
+        &err.to_string(),
+        err.code(),
+        "not_called",
+        extra,
+    );
+}
+
+fn apply_theme_inner(
+    theme: &Theme,
+    scale: CursorScale,
+    root: &Path,
+    registry: &mut dyn CursorRegistry,
+    options: ApplyOptions,
+    is_current: &dyn Fn() -> bool,
+) -> Result<ApplyOutcome> {
     let stale = || CoreError::new("cursor operation superseded");
-    let gen_dir = create_generation_dir(root, options)?;
+    let gen_dir = match create_generation_dir(root, options) {
+        Ok(dir) => dir,
+        Err(err) => {
+            log_step_failure(root, "apply", "create_generation_dir", &err, "");
+            return Err(err);
+        }
+    };
     let exported = match export_theme_to_dir(theme, scale, &gen_dir) {
         Ok(files) => files,
         Err(err) => {
+            log_step_failure(root, "apply", "export_theme", &err, "");
             let _ = fs::remove_dir_all(&gen_dir);
             return Err(err);
         }
@@ -434,14 +701,29 @@ pub fn apply_theme_checked(
     let exported_files: Vec<String> = exported.into_iter().map(|file| file.name).collect();
 
     if !is_current() {
+        let err = stale();
+        log_step_failure(root, "apply", "stale_before_preflight", &err, "");
         let _ = fs::remove_dir_all(&gen_dir);
-        return Err(stale());
+        return Err(err);
+    }
+
+    // Preflight-load every exported cursor file before touching backup or the
+    // registry. Any unloadable file aborts the apply with no registry writes.
+    let preflight_files: Vec<PathBuf> = exported_files
+        .iter()
+        .map(|name| PathBuf::from(strip_verbatim_prefix_path(&gen_dir.join(name))))
+        .collect();
+    if let Err(err) = registry.preflight_cursor_files(&preflight_files) {
+        log_step_failure(root, "apply", "preflight_cursor_files", &err, "");
+        let _ = fs::remove_dir_all(&gen_dir);
+        return Err(err);
     }
 
     let gen_dir_string = strip_verbatim_prefix_path(&gen_dir);
     let existing = match load_backup(root) {
         Ok(value) => value,
         Err(err) => {
+            log_step_failure(root, "apply", "load_backup", &err, "");
             let _ = fs::remove_dir_all(&gen_dir);
             return Err(err);
         }
@@ -450,10 +732,12 @@ pub fn apply_theme_checked(
     let backup = match existing {
         Some(mut previous) if previous.active => {
             if previous.slots.len() != SLOT_DEFS.len() {
-                let _ = fs::remove_dir_all(&gen_dir);
-                return Err(CoreError::new(
+                let err = CoreError::new(
                     "active backup.json is missing original slot snapshots",
-                ));
+                );
+                log_step_failure(root, "apply", "validate_backup", &err, "");
+                let _ = fs::remove_dir_all(&gen_dir);
+                return Err(err);
             }
             previous.active_theme_id = theme.id.clone();
             previous.active_theme_name = theme.name.clone();
@@ -465,6 +749,7 @@ pub fn apply_theme_checked(
             let (scheme_source, default_scheme, slots) = match snapshot_registry(registry) {
                 Ok(snapshot) => snapshot,
                 Err(err) => {
+                    log_step_failure(root, "apply", "snapshot_registry", &err, "");
                     let _ = fs::remove_dir_all(&gen_dir);
                     return Err(err);
                 }
@@ -482,14 +767,19 @@ pub fn apply_theme_checked(
         }
     };
     if !is_current() {
+        let err = stale();
+        log_step_failure(root, "apply", "stale_before_save_backup", &err, "");
         let _ = fs::remove_dir_all(&gen_dir);
-        return Err(stale());
+        return Err(err);
     }
     if let Err(err) = save_backup(root, &backup) {
+        log_step_failure(root, "apply", "save_backup", &err, "");
         let _ = fs::remove_dir_all(&gen_dir);
         return Err(err);
     }
     if !is_current() {
+        let err = stale();
+        log_step_failure(root, "apply", "stale_after_save_backup", &err, "");
         let _ = fs::remove_dir_all(&gen_dir);
         match previous_backup {
             Some(prev) => {
@@ -501,59 +791,75 @@ pub fn apply_theme_checked(
                 let _ = save_backup(root, &inactive);
             }
         }
-        return Err(stale());
+        return Err(err);
     }
 
     for slot in SLOT_DEFS {
         let file_path = strip_verbatim_prefix_path(&gen_dir.join(slot.file));
-        registry.write_string(
+        if let Err(err) = registry.write_string(
             CURSORS_SUBKEY,
             slot.role,
             RegStringKind::RegSz,
             &file_path,
-        )?;
+        ) {
+            log_step_failure(
+                root,
+                "apply",
+                "write_registry_slot",
+                &err,
+                &format!("slot={}", slot.role),
+            );
+            return Err(err);
+        }
     }
-    registry.write_dword(CURSORS_SUBKEY, SCHEME_SOURCE_VALUE, 0)?;
-    registry.write_string(
+    if let Err(err) = registry.write_dword(CURSORS_SUBKEY, SCHEME_SOURCE_VALUE, 0) {
+        log_step_failure(root, "apply", "write_scheme_source", &err, "");
+        return Err(err);
+    }
+    if let Err(err) = registry.write_string(
         CURSORS_SUBKEY,
         DEFAULT_VALUE_NAME,
         RegStringKind::RegSz,
         &theme.name,
-    )?;
-    if let Err(refresh_err) = registry.refresh_cursors() {
+    ) {
+        log_step_failure(root, "apply", "write_default_name", &err, "");
+        return Err(err);
+    }
+    if let Err(refresh_err) = registry.refresh_cursors(root) {
+        log_step_failure(root, "apply", "refresh_cursors", &refresh_err, "");
         // Registry writes already happened, so restore the state that both the
         // active backup and the UI rollback expect: either the previously
         // active paw generation or the original system snapshot.
         let mut rollback_err: Option<CoreError> = None;
         match previous_backup.as_ref().filter(|previous| previous.active) {
             Some(previous) => {
-                record_rollback_error(
-                    &mut rollback_err,
-                    write_active_theme_state(
-                        registry,
-                        &previous.active_gen_dir,
-                        &previous.active_theme_name,
-                    ),
+                let result = write_active_theme_state(
+                    registry,
+                    &previous.active_gen_dir,
+                    &previous.active_theme_name,
                 );
-                record_rollback_error(&mut rollback_err, save_backup(root, previous));
+                record_rollback_error(root, "apply", &mut rollback_err, result);
+                let result = save_backup(root, previous);
+                record_rollback_error(root, "apply", &mut rollback_err, result);
             }
             None => {
-                record_rollback_error(
-                    &mut rollback_err,
-                    write_snapshot_state(
-                        registry,
-                        &backup.scheme_source,
-                        &backup.default_scheme,
-                        &backup.slots,
-                    ),
+                let result = write_snapshot_state(
+                    registry,
+                    &backup.scheme_source,
+                    &backup.default_scheme,
+                    &backup.slots,
                 );
+                record_rollback_error(root, "apply", &mut rollback_err, result);
                 let mut inactive = backup.clone();
                 inactive.active = false;
-                record_rollback_error(&mut rollback_err, save_backup(root, &inactive));
+                let result = save_backup(root, &inactive);
+                record_rollback_error(root, "apply", &mut rollback_err, result);
             }
         }
         // Best effort: align the on-screen cursor with the rolled-back registry.
-        let _ = registry.refresh_cursors();
+        if let Err(err) = registry.refresh_cursors(root) {
+            log_step_failure(root, "apply", "rollback_refresh", &err, "");
+        }
         let _ = fs::remove_dir_all(&gen_dir);
         return Err(with_rollback_error(refresh_err, rollback_err));
     }
@@ -588,8 +894,14 @@ fn restore_string_value(
     }
 }
 
-fn record_rollback_error(slot: &mut Option<CoreError>, result: Result<()>) {
+fn record_rollback_error(
+    root: &Path,
+    op: &str,
+    slot: &mut Option<CoreError>,
+    result: Result<()>,
+) {
     if let Err(err) = result {
+        log_step_failure(root, op, "rollback", &err, "");
         if slot.is_none() {
             *slot = Some(err);
         }
@@ -599,7 +911,13 @@ fn record_rollback_error(slot: &mut Option<CoreError>, result: Result<()>) {
 fn with_rollback_error(original: CoreError, rollback: Option<CoreError>) -> CoreError {
     match rollback {
         Some(rollback_err) => {
-            CoreError::new(format!("{original}；回滚也失败：{rollback_err}"))
+            let code = original
+                .code()
+                .or_else(|| rollback_err.code());
+            CoreError::with_optional_code(
+                code,
+                format!("{original}；回滚也失败：{rollback_err}"),
+            )
         }
         None => original,
     }
@@ -677,17 +995,66 @@ pub struct RestoreOutcome {
 /// value types and raw unexpanded strings. Only clears `active` after
 /// `refresh_cursors` succeeds; then best-effort removes generated directories.
 pub fn restore_theme(root: &Path, registry: &mut dyn CursorRegistry) -> Result<RestoreOutcome> {
-    let mut backup = match load_backup(root)? {
+    diagnostics::append_simple(
+        root,
+        "restore",
+        "start",
+        None,
+        &format!("root=\"{}\"", diagnostics::escape_log_field(&root.to_string_lossy())),
+    );
+    let result = restore_theme_inner(root, registry);
+    match &result {
+        Ok(outcome) => diagnostics::append_simple(
+            root,
+            "restore",
+            "end",
+            Some("ok"),
+            &format!(
+                "theme={} name=\"{}\"",
+                outcome.restored_theme_id,
+                diagnostics::escape_log_field(&outcome.restored_theme_name)
+            ),
+        ),
+        Err(err) => diagnostics::append_simple(
+            root,
+            "restore",
+            "end",
+            Some("error"),
+            &format!("error=\"{}\"", diagnostics::escape_log_field(&err.to_string())),
+        ),
+    }
+    result
+}
+
+fn restore_theme_inner(root: &Path, registry: &mut dyn CursorRegistry) -> Result<RestoreOutcome> {
+    let mut backup = match load_backup(root) {
+        Ok(value) => value,
+        Err(err) => {
+            log_step_failure(root, "restore", "load_backup", &err, "");
+            return Err(err);
+        }
+    };
+    let mut backup = match backup.take() {
         Some(backup) if backup.active => backup,
-        Some(_) => return Err("no active cursor session to restore".into()),
-        None => return Err("no backup.json found; nothing to restore".into()),
+        Some(_) => {
+            let err = CoreError::from("no active cursor session to restore");
+            log_step_failure(root, "restore", "validate_backup", &err, "");
+            return Err(err);
+        }
+        None => {
+            let err = CoreError::from("no backup.json found; nothing to restore");
+            log_step_failure(root, "restore", "load_backup", &err, "");
+            return Err(err);
+        }
     };
     if backup.slots.len() != SLOT_DEFS.len() {
-        return Err(CoreError::new(format!(
+        let err = CoreError::new(format!(
             "backup.json has {} slot entries, expected {}",
             backup.slots.len(),
             SLOT_DEFS.len()
-        )));
+        ));
+        log_step_failure(root, "restore", "validate_backup", &err, "");
+        return Err(err);
     }
 
     if let Err(write_err) = write_snapshot_state(
@@ -696,6 +1063,7 @@ pub fn restore_theme(root: &Path, registry: &mut dyn CursorRegistry) -> Result<R
         &backup.default_scheme,
         &backup.slots,
     ) {
+        log_step_failure(root, "restore", "restore_registry", &write_err, "");
         // A partial snapshot write leaves the registry mixed; point it back at
         // the active generation, keep `active=true` and return the write error.
         let rollback_err = write_active_theme_state(
@@ -704,26 +1072,42 @@ pub fn restore_theme(root: &Path, registry: &mut dyn CursorRegistry) -> Result<R
             &backup.active_theme_name,
         )
         .err();
-        let _ = registry.refresh_cursors();
-        return Err(with_rollback_error(write_err, rollback_err));
+        let mut rollback_slot = None;
+        if let Some(err) = rollback_err {
+            log_step_failure(root, "restore", "rollback", &err, "");
+            rollback_slot = Some(err);
+        }
+        if let Err(err) = registry.refresh_cursors(root) {
+            log_step_failure(root, "restore", "rollback_refresh", &err, "");
+        }
+        return Err(with_rollback_error(write_err, rollback_slot));
     }
 
-    if let Err(refresh_err) = registry.refresh_cursors() {
+    if let Err(refresh_err) = registry.refresh_cursors(root) {
+        log_step_failure(root, "restore", "refresh_cursors", &refresh_err, "");
         // Keep registry, active backup flag and the App's reverted session in
         // agreement by restoring the active paw pointers until restore retries.
-        let rollback_err = write_active_theme_state(
+        let mut rollback_slot = None;
+        if let Err(err) = write_active_theme_state(
             registry,
             &backup.active_gen_dir,
             &backup.active_theme_name,
-        )
-        .err();
+        ) {
+            log_step_failure(root, "restore", "rollback", &err, "");
+            rollback_slot = Some(err);
+        }
         // Best effort: align the on-screen cursor with the rolled-back registry.
-        let _ = registry.refresh_cursors();
-        return Err(with_rollback_error(refresh_err, rollback_err));
+        if let Err(err) = registry.refresh_cursors(root) {
+            log_step_failure(root, "restore", "rollback_refresh", &err, "");
+        }
+        return Err(with_rollback_error(refresh_err, rollback_slot));
     }
 
     backup.active = false;
-    save_backup(root, &backup)?;
+    if let Err(err) = save_backup(root, &backup) {
+        log_step_failure(root, "restore", "save_backup", &err, "");
+        return Err(err);
+    }
     cleanup_generation_dirs(root, None);
 
     Ok(RestoreOutcome {
@@ -1440,5 +1824,383 @@ mod tests {
         assert_eq!(stored.value, "new");
         reg.delete_value(CURSORS_SUBKEY, "aRrOw").unwrap();
         assert!(reg.query_string(CURSORS_SUBKEY, "Arrow").unwrap().is_none());
+    }
+
+    #[test]
+    fn apply_preflight_failure_aborts_before_backup_and_registry_writes() {
+        let root = temp_root("preflight-fail");
+        let mut reg = seeded_registry();
+        let writes_before = reg.write_count;
+        reg.fail_preflight_file = Some(("text.cur".into(), 87));
+
+        let err = apply_theme(
+            &orange_theme(),
+            CursorScale::default(),
+            &root,
+            &mut reg,
+            ApplyOptions { now_ms: 100, pid: 5, seq: 1 },
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), Some(87));
+        let message = err.to_string();
+        assert!(message.contains("text.cur"), "{message}");
+        assert!(message.contains("87"), "{message}");
+
+        assert_eq!(reg.preflight_count, 1);
+        assert_eq!(reg.preflight_files.len(), 12, "all exported files checked");
+        assert!(reg.preflight_files.contains(&"text.cur".to_string()));
+        assert!(reg.preflight_files.contains(&"wait.ani".to_string()));
+        assert_eq!(reg.write_count, writes_before, "no registry writes");
+        assert_eq!(
+            reg.query_dword(CURSORS_SUBKEY, SCHEME_SOURCE_VALUE).unwrap(),
+            Some(1)
+        );
+        assert_eq!(reg.refresh_count, 0);
+        assert!(load_backup(&root).unwrap().is_none());
+        assert_eq!(fs::read_dir(active_dir(&root)).unwrap().count(), 0);
+
+        let log = fs::read_to_string(diagnostics::log_path(&root)).unwrap();
+        assert!(log.contains("op=apply phase=start"), "{log}");
+        assert!(log.contains("op=apply phase=end status=error"), "{log}");
+        assert!(log.contains("step=preflight_cursor_files"), "{log}");
+        assert!(log.contains("text.cur"), "{log}");
+        assert!(log.contains("last_error=87"), "{log}");
+        assert!(log.contains("system_message="), "{log}");
+        assert!(log.contains("windows_build="), "{log}");
+        assert!(log.contains("dpi="), "{log}");
+        assert!(log.contains("spi_return=not_called"), "{log}");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn apply_preflight_failure_preserves_previous_active_backup_and_registry() {
+        let root = temp_root("preflight-preserve");
+        let mut reg = seeded_registry();
+        let first = apply_theme(
+            &orange_theme(),
+            CursorScale::new_clamped(0.75),
+            &root,
+            &mut reg,
+            ApplyOptions { now_ms: 1000, pid: 5, seq: 1 },
+        )
+        .unwrap();
+        let backup_before = fs::read(root.join("backup.json")).unwrap();
+        let writes_before = reg.write_count;
+        reg.fail_preflight_file = Some(("wait.ani".into(), 2));
+
+        let err = apply_theme(
+            &black_theme(),
+            CursorScale::new_clamped(0.5),
+            &root,
+            &mut reg,
+            ApplyOptions { now_ms: 2000, pid: 5, seq: 2 },
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("wait.ani"), "{err}");
+        assert_eq!(err.code(), Some(2));
+        assert_eq!(reg.write_count, writes_before);
+        assert_eq!(fs::read(root.join("backup.json")).unwrap(), backup_before);
+        assert!(first.gen_dir.exists());
+        assert_eq!(fs::read_dir(active_dir(&root)).unwrap().count(), 1);
+        let backup = load_backup(&root).unwrap().unwrap();
+        assert!(backup.active);
+        assert_eq!(backup.active_theme_id, "orange");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn apply_fallback_succeeds_when_spi_returns_false_and_installs_all_17_slots() {
+        let root = temp_root("fallback-ok");
+        let mut reg = seeded_registry();
+        reg.spi_fails = true;
+
+        let outcome = apply_theme(
+            &orange_theme(),
+            CursorScale::new_clamped(0.75),
+            &root,
+            &mut reg,
+            ApplyOptions { now_ms: 300, pid: 5, seq: 1 },
+        )
+        .unwrap();
+        assert!(outcome.gen_dir.is_dir());
+        assert_eq!(reg.refresh_count, 1);
+        assert_eq!(reg.fallback_install_count, 17);
+        assert_eq!(reg.installed_cursors.len(), 17);
+        for slot in SLOT_DEFS {
+            let installed = reg
+                .installed_cursors
+                .iter()
+                .find(|(role, _)| ascii_eq_ignore_case(role, slot.role))
+                .unwrap_or_else(|| panic!("slot {} was not installed", slot.role));
+            assert!(installed.1.ends_with(slot.file), "{} -> {}", slot.role, installed.1);
+        }
+        let backup = load_backup(&root).unwrap().unwrap();
+        assert!(backup.active);
+        assert_eq!(backup.active_theme_id, "orange");
+        let log = fs::read_to_string(diagnostics::log_path(&root)).unwrap();
+        assert!(log.contains("op=apply phase=end status=ok"), "{log}");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn apply_fallback_single_slot_failure_fails_and_rolls_back() {
+        let root = temp_root("fallback-fail-apply");
+        let mut reg = seeded_registry();
+        reg.spi_fails = true;
+        reg.fallback_fail_slot = Some(("Wait".into(), 87));
+
+        let err = apply_theme(
+            &orange_theme(),
+            CursorScale::new_clamped(0.75),
+            &root,
+            &mut reg,
+            ApplyOptions { now_ms: 400, pid: 5, seq: 1 },
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("fallback refresh failed"), "{err}");
+        assert!(err.to_string().contains("Wait"), "{err}");
+        assert_eq!(err.code(), Some(87));
+        // Failed refresh + best-effort refresh of the rollback, both all-slot.
+        assert_eq!(reg.refresh_count, 2);
+        assert_eq!(reg.fallback_install_count, 34);
+
+        assert_eq!(
+            reg.query_dword(CURSORS_SUBKEY, SCHEME_SOURCE_VALUE).unwrap(),
+            Some(1)
+        );
+        assert_eq!(
+            reg.query_string(CURSORS_SUBKEY, "arrow").unwrap().unwrap().value,
+            r"%SystemRoot%\cursors\aero_arrow.cur"
+        );
+        for absent in ["Wait", "AppStarting", "No", "Person"] {
+            assert!(reg.query_string(CURSORS_SUBKEY, absent).unwrap().is_none());
+        }
+        let backup = load_backup(&root).unwrap().unwrap();
+        assert!(!backup.active);
+        assert_eq!(fs::read_dir(active_dir(&root)).unwrap().count(), 0);
+        let log = fs::read_to_string(diagnostics::log_path(&root)).unwrap();
+        assert!(log.contains("step=refresh_cursors"), "{log}");
+        assert!(log.contains("last_error=87"), "{log}");
+        assert!(log.contains("spi_return=not_called"), "{log}");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn restore_fallback_uses_registry_paths_and_defaults_for_empty_slots() {
+        let root = temp_root("fallback-restore-ok");
+        let mut reg = seeded_registry();
+        apply_theme(
+            &orange_theme(),
+            CursorScale::new_clamped(0.75),
+            &root,
+            &mut reg,
+            ApplyOptions { now_ms: 500, pid: 5, seq: 1 },
+        )
+        .unwrap();
+        assert_eq!(reg.fallback_install_count, 0);
+        reg.spi_fails = true;
+        reg.installed_cursors.clear();
+
+        restore_theme(&root, &mut reg).unwrap();
+        assert_eq!(reg.refresh_count, 2);
+        assert_eq!(reg.fallback_install_count, 17);
+        let installed: BTreeMap<&str, &str> = reg
+            .installed_cursors
+            .iter()
+            .map(|(role, path)| (role.as_str(), path.as_str()))
+            .collect();
+        assert_eq!(installed.len(), 17);
+        // Existing registry paths are used verbatim (expanded when needed).
+        assert!(installed["Arrow"].ends_with("aero_arrow.cur"), "{:?}", installed["Arrow"]);
+        assert!(installed["Help"].ends_with("CustomCursors\\help.cur"), "{:?}", installed["Help"]);
+        assert!(installed["IBeam"].ends_with("CustomCursors\\ibeam.cur"), "{:?}", installed["IBeam"]);
+        assert!(installed["crosshair"].ends_with("aero_cross.cur"), "{:?}", installed["crosshair"]);
+        // Absent slots fall back to %SystemRoot%\Cursors\aero_* defaults.
+        assert!(installed["Wait"].ends_with("aero_busy.ani"), "{:?}", installed["Wait"]);
+        assert!(installed["AppStarting"].ends_with("aero_working.ani"), "{:?}", installed["AppStarting"]);
+        assert!(installed["No"].ends_with("aero_unavail.cur"), "{:?}", installed["No"]);
+        assert!(installed["SizeNS"].ends_with("aero_ns.cur"), "{:?}", installed["SizeNS"]);
+        assert!(installed["Person"].ends_with("aero_person.cur"), "{:?}", installed["Person"]);
+        assert!(!load_backup(&root).unwrap().unwrap().active);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn restore_fallback_skips_empty_ibeam_and_crosshair_without_failing() {
+        let root = temp_root("fallback-restore-skip-builtin");
+        let mut reg = seeded_registry();
+        // The default Windows scheme registers empty values for these two
+        // slots and uses built-in cursors, so restore must skip them.
+        reg.delete_value(CURSORS_SUBKEY, "crosshair").unwrap();
+        reg.delete_value(CURSORS_SUBKEY, "ibeam").unwrap();
+        apply_theme(
+            &orange_theme(),
+            CursorScale::new_clamped(0.75),
+            &root,
+            &mut reg,
+            ApplyOptions { now_ms: 510, pid: 5, seq: 1 },
+        )
+        .unwrap();
+        reg.spi_fails = true;
+        reg.installed_cursors.clear();
+
+        restore_theme(&root, &mut reg).unwrap();
+        assert_eq!(reg.refresh_count, 2);
+        assert_eq!(reg.fallback_install_count, 15);
+        assert_eq!(
+            reg.fallback_skipped_slots,
+            vec!["crosshair".to_string(), "IBeam".to_string()]
+        );
+        assert!(reg
+            .installed_cursors
+            .iter()
+            .all(|(role, _)| !ascii_eq_ignore_case(role, "IBeam")
+                && !ascii_eq_ignore_case(role, "crosshair")));
+        // Slots with a default file still use the corrected default table.
+        let installed: BTreeMap<&str, &str> = reg
+            .installed_cursors
+            .iter()
+            .map(|(role, path)| (role.as_str(), path.as_str()))
+            .collect();
+        assert!(
+            installed["SizeWE"].ends_with(r"\Cursors\aero_ew.cur"),
+            "SizeWE -> {}",
+            installed["SizeWE"]
+        );
+        assert!(!load_backup(&root).unwrap().unwrap().active);
+        let log = fs::read_to_string(diagnostics::log_path(&root)).unwrap();
+        assert!(log.contains("phase=warning"), "{log}");
+        assert!(
+            log.contains(
+                "slot=IBeam skipped: no default file, relies on SPI reload / next logon"
+            ),
+            "{log}"
+        );
+        assert!(
+            log.contains(
+                "slot=crosshair skipped: no default file, relies on SPI reload / next logon"
+            ),
+            "{log}"
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn restore_fallback_skips_missing_default_file_without_failing() {
+        let root = temp_root("fallback-restore-skip-missing");
+        let mut reg = seeded_registry();
+        apply_theme(
+            &orange_theme(),
+            CursorScale::new_clamped(0.75),
+            &root,
+            &mut reg,
+            ApplyOptions { now_ms: 520, pid: 5, seq: 1 },
+        )
+        .unwrap();
+        reg.spi_fails = true;
+        reg.installed_cursors.clear();
+        reg.missing_fallback_files = vec!["aero_busy.ani".to_string()];
+
+        restore_theme(&root, &mut reg).unwrap();
+        assert_eq!(reg.fallback_install_count, 16);
+        assert_eq!(reg.fallback_skipped_slots, vec!["Wait".to_string()]);
+        assert!(reg
+            .installed_cursors
+            .iter()
+            .all(|(role, _)| !ascii_eq_ignore_case(role, "Wait")));
+        assert!(!load_backup(&root).unwrap().unwrap().active);
+        let log = fs::read_to_string(diagnostics::log_path(&root)).unwrap();
+        assert!(log.contains("slot=Wait skipped: default file not found"), "{log}");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn second_spi_retry_success_does_not_run_fallback() {
+        let root = temp_root("spi-retry-ok");
+        let mut reg = seeded_registry();
+        reg.spi_fails = true;
+        reg.spi_second_succeeds = true;
+
+        let outcome = apply_theme(
+            &orange_theme(),
+            CursorScale::new_clamped(0.75),
+            &root,
+            &mut reg,
+            ApplyOptions { now_ms: 530, pid: 5, seq: 1 },
+        )
+        .unwrap();
+        assert!(outcome.gen_dir.is_dir());
+        assert_eq!(reg.refresh_count, 1);
+        assert_eq!(reg.fallback_install_count, 0);
+        assert!(reg.installed_cursors.is_empty());
+        let backup = load_backup(&root).unwrap().unwrap();
+        assert!(backup.active);
+        assert_eq!(backup.active_theme_id, "orange");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn restore_fallback_failure_rolls_back_to_active_state_and_retries() {
+        let root = temp_root("fallback-fail-restore");
+        let mut reg = seeded_registry();
+        let applied = apply_theme(
+            &orange_theme(),
+            CursorScale::new_clamped(0.75),
+            &root,
+            &mut reg,
+            ApplyOptions { now_ms: 600, pid: 5, seq: 1 },
+        )
+        .unwrap();
+        reg.spi_fails = true;
+        reg.fallback_fail_slot = Some(("Help".into(), 5));
+
+        let err = restore_theme(&root, &mut reg).unwrap_err();
+        assert!(err.to_string().contains("fallback refresh failed"), "{err}");
+        assert!(err.to_string().contains("Help"), "{err}");
+        assert_eq!(err.code(), Some(5));
+        assert_eq!(reg.refresh_count, 3);
+        assert_eq!(reg.fallback_install_count, 34);
+        let backup = load_backup(&root).unwrap().unwrap();
+        assert!(backup.active);
+        assert_eq!(backup.active_gen_dir, applied.gen_dir.to_string_lossy());
+        assert!(applied.gen_dir.exists());
+        for slot in SLOT_DEFS {
+            let stored = reg.query_string(CURSORS_SUBKEY, slot.role).unwrap().unwrap();
+            assert!(stored.value.ends_with(slot.file), "{} -> {}", slot.role, stored.value);
+        }
+
+        reg.spi_fails = false;
+        reg.fallback_fail_slot = None;
+        restore_theme(&root, &mut reg).unwrap();
+        assert_eq!(reg.refresh_count, 4);
+        assert!(!load_backup(&root).unwrap().unwrap().active);
+        assert!(!applied.gen_dir.exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn apply_and_restore_write_start_and_end_log_lines() {
+        let root = temp_root("log-start-end");
+        let mut reg = seeded_registry();
+        apply_theme(
+            &orange_theme(),
+            CursorScale::new_clamped(0.75),
+            &root,
+            &mut reg,
+            ApplyOptions { now_ms: 700, pid: 5, seq: 1 },
+        )
+        .unwrap();
+        restore_theme(&root, &mut reg).unwrap();
+        let log = fs::read_to_string(diagnostics::log_path(&root)).unwrap();
+        let lines: Vec<&str> = log.lines().collect();
+        assert!(lines.iter().any(|line| line.contains("op=apply phase=start")), "{log}");
+        assert!(lines.iter().any(|line| line.contains("op=apply phase=end status=ok")), "{log}");
+        assert!(lines.iter().any(|line| line.contains("op=restore phase=start")), "{log}");
+        assert!(lines.iter().any(|line| line.contains("op=restore phase=end status=ok")), "{log}");
+        // Every line is one timestamped single-line record.
+        for line in lines {
+            assert!(line.starts_with("20"), "{line}");
+        }
+        let _ = fs::remove_dir_all(root);
     }
 }

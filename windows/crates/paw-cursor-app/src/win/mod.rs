@@ -7,16 +7,17 @@ pub mod render;
 pub mod worker;
 
 use crate::ui::{
-    hover_hit_for, main_layout, pt_from_scale, pt_from_slider_x, scale_from_pt, settings_layout,
-    Hit, Pressed, PreviewState, UiState, UpdateUi, View, WINDOW_HEIGHT, WINDOW_WIDTH,
+    hover_hit_with_metrics, main_layout_for, pt_from_scale, pt_from_slider_x, scale_from_pt,
+    settings_layout_for, Hit, Pressed, PreviewState, UiMetrics, UiState, UpdateUi, View,
+    WINDOW_HEIGHT, WINDOW_WIDTH,
 };
 use crate::op_events::{ApplyResult, PendingOps, RestoreResult};
 use gdi::{destroy_icon, hicon_from_rgba, init_gdiplus, render_tray_icon, shutdown_gdiplus, wide};
 use paw_cursor_core::windows_registry::WindowsCursorRegistry;
 use paw_cursor_core::{
-    load_backup, run_command_matches, strip_verbatim_prefix, tr, Config, CursorRegistry,
-    CursorScale, Language, ScaleDebouncer, SessionState, Theme, ThemeCatalog, UpdateChannel,
-    UpdateDecision, RUN_SUBKEY, RUN_VALUE_NAME,
+    format_cursor_failure, load_backup, run_command_matches, strip_verbatim_prefix, tr, Config,
+    CursorRegistry, CursorScale, Language, ScaleDebouncer, SessionState, Theme, ThemeCatalog,
+    UpdateChannel, UpdateDecision, RUN_SUBKEY, RUN_VALUE_NAME,
 };
 use std::cell::RefCell;
 use std::mem::{size_of, zeroed};
@@ -154,8 +155,7 @@ pub struct App {
     pub session: SessionState,
     pub ui: UiState,
     pub scale_pt: u32,
-    footer_settings_w: f32,
-    check_update_w: f32,
+    pub metrics: UiMetrics,
     debouncer: ScaleDebouncer,
     press: Option<Pressed>,
     down_hit: Hit,
@@ -226,10 +226,22 @@ fn ui_font_name(lang: Language) -> &'static str {
     }
 }
 
-fn measure_ui_metrics(lang: Language, update: &UpdateUi, scale: f32) -> (f32, f32) {
+fn measure_ui_metrics(
+    lang: Language,
+    update: &UpdateUi,
+    paw_active: bool,
+    scale: f32,
+) -> UiMetrics {
     let font = ui_font_name(lang);
-    // Measure the active (bold) footer label so the Settings button never
-    // clips in either language; the Chinese floor keeps its width at 70 px.
+    let restore_label = if paw_active {
+        tr(lang, "restore.label")
+    } else {
+        tr(lang, "restore.active")
+    };
+    let restore_text_w = gdi::measure_text_width(restore_label, 10.5, true, font, scale);
+    // Always measure the Settings label with Bold (the wider weight) so the
+    // button never clips and its width does not jump when active toggles
+    // between Regular and Bold.
     let settings_text_w = gdi::measure_text_width(
         tr(lang, "foot.settings.label"),
         10.5,
@@ -239,10 +251,15 @@ fn measure_ui_metrics(lang: Language, update: &UpdateUi, scale: f32) -> (f32, f3
     );
     let update_label = crate::ui::update_button_label(lang, update);
     let update_text_w = gdi::measure_text_width(update_label, 10.5, true, font, scale);
-    (
-        crate::ui::footer_settings_width(settings_text_w),
-        crate::ui::check_update_width(update_text_w),
-    )
+    let size_reset_label = crate::ui::size_reset_label(lang);
+    let size_reset_text_w =
+        gdi::measure_text_width(&size_reset_label, 9.2, true, "Consolas", scale);
+    UiMetrics {
+        restore_w: crate::ui::restore_width(restore_text_w),
+        footer_settings_w: crate::ui::footer_settings_width(settings_text_w),
+        check_update_w: crate::ui::check_update_width(update_text_w),
+        size_reset_w: crate::ui::size_reset_width(size_reset_text_w),
+    }
 }
 
 fn run_key_state() -> Option<String> {
@@ -311,8 +328,7 @@ impl App {
         let autostart = run_key_state().is_some();
         let themes_root = root.join("Themes");
         let ui = UiState::default();
-        let (footer_settings_w, check_update_w) =
-            measure_ui_metrics(config.language, &ui.update, 1.0);
+        let metrics = measure_ui_metrics(config.language, &ui.update, session.active, 1.0);
         App {
             hinstance,
             host_hwnd,
@@ -332,8 +348,7 @@ impl App {
             session,
             ui,
             scale_pt,
-            footer_settings_w,
-            check_update_w,
+            metrics,
             debouncer: ScaleDebouncer::with_default_delay(),
             press: None,
             down_hit: Hit::None,
@@ -437,6 +452,12 @@ impl App {
     }
 
     fn set_error(&mut self, message: String) {
+        let lang = self.config.language;
+        self.ui.banner_error = Some(format!("{}{}", tr(lang, "error.prefix"), message));
+        self.invalidate();
+    }
+
+    fn set_error_raw(&mut self, message: String) {
         self.ui.banner_error = Some(message);
         self.invalidate();
     }
@@ -542,22 +563,23 @@ impl App {
     }
 
     fn compute_hit(&self, x: f32, y: f32) -> Hit {
-        hover_hit_for(
+        hover_hit_with_metrics(
             self.ui.view,
             x,
             y,
             self.catalog.themes.len(),
             &self.ui,
-            self.footer_settings_w,
-            self.check_update_w,
+            self.metrics,
         )
     }
 
     fn refresh_text_metrics(&mut self) {
-        let (footer_settings_w, check_update_w) =
-            measure_ui_metrics(self.config.language, &self.ui.update, self.scale);
-        self.footer_settings_w = footer_settings_w;
-        self.check_update_w = check_update_w;
+        self.metrics = measure_ui_metrics(
+            self.config.language,
+            &self.ui.update,
+            self.session.active,
+            self.scale,
+        );
     }
 
     /// Re-derive the active theme display name after a failed operation rolled
@@ -604,6 +626,7 @@ impl App {
                 });
             }
         }
+        self.refresh_text_metrics();
         self.refresh_preview();
         self.invalidate();
         true
@@ -627,6 +650,7 @@ impl App {
         self.active_theme_name.clear();
         self.preview = None;
         self.wait_anim = None;
+        self.refresh_text_metrics();
         self.sync_animation_timer();
         if let Some(worker) = &self.worker {
             worker.send(WorkerCmd::Restore { ticket });
@@ -660,7 +684,11 @@ impl App {
     }
 
     fn update_slider_from_x(&mut self, x: f32) {
-        let layout = main_layout(self.catalog.themes.len(), self.ui.grid_scroll);
+        let layout = main_layout_for(
+            self.catalog.themes.len(),
+            self.ui.grid_scroll,
+            self.metrics.size_reset_w,
+        );
         let pt = pt_from_slider_x(x, layout.slider_track);
         if pt != self.scale_pt {
             self.scale_pt = pt;
@@ -706,7 +734,7 @@ impl App {
             return true;
         }
         if self.ui.view == View::Settings && y >= 56.0 && y <= 56.0 + crate::ui::BODY_HEIGHT {
-            let l = settings_layout(self.ui.settings_scroll);
+            let l = settings_layout_for(self.ui.settings_scroll, self.metrics.check_update_w);
             if hit == Hit::SettingsScrollbar {
                 let t = ((y - l.scrollbar_track.y) / l.scrollbar_track.h.max(1.0)).clamp(0.0, 1.0);
                 self.ui.set_scroll(t * crate::ui::settings_max_scroll());
@@ -763,7 +791,11 @@ impl App {
                 self.invalidate();
             }
             View::Main => {
-                let layout = main_layout(self.catalog.themes.len(), self.ui.grid_scroll);
+                let layout = main_layout_for(
+                    self.catalog.themes.len(),
+                    self.ui.grid_scroll,
+                    self.metrics.size_reset_w,
+                );
                 if layout.grid_viewport.contains(self.last_mouse.0, self.last_mouse.1) {
                     self.ui.set_grid_scroll(
                         self.ui.grid_scroll - steps * 34.0,
@@ -1624,11 +1656,19 @@ fn drain_events(cell: &RefCell<App>) {
                                 app.scale_pt = pt_from_scale(app.config.cursor_scale);
                                 app.save_config();
                                 app.resync_active_theme_name();
+                                app.refresh_text_metrics();
                                 app.refresh_preview();
                                 need_tray = true;
                             }
-                            if let Some(message) = error {
-                                app.set_error(message);
+                            if let Some(failure) = error {
+                                let lang = app.config.language;
+                                let message = format_cursor_failure(
+                                    lang,
+                                    false,
+                                    failure.code,
+                                    &failure.message,
+                                );
+                                app.set_error_raw(message);
                             }
                         }
                     }
@@ -1660,11 +1700,19 @@ fn drain_events(cell: &RefCell<App>) {
                                 app.scale_pt = pt_from_scale(app.config.cursor_scale);
                                 app.save_config();
                                 app.resync_active_theme_name();
+                                app.refresh_text_metrics();
                                 app.refresh_preview();
                                 need_tray = true;
                             }
-                            if let Some(message) = error {
-                                app.set_error(message);
+                            if let Some(failure) = error {
+                                let lang = app.config.language;
+                                let message = format_cursor_failure(
+                                    lang,
+                                    true,
+                                    failure.code,
+                                    &failure.message,
+                                );
+                                app.set_error_raw(message);
                             }
                         }
                     }
