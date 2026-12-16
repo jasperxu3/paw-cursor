@@ -133,6 +133,8 @@ pub fn exported_static_states() -> &'static [&'static str; 11] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ani::{frame_jiffies, ANI_FLAG_ICON, ANI_HEADER_SIZE};
+    use crate::slots::SLOT_DEFS;
     use crate::theme::ThemeCatalog;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -190,6 +192,68 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn exported_wait_ani_has_126_frames_correct_anih_and_shared_rates() {
+        let theme = ThemeCatalog::builtin()
+            .find("orange")
+            .expect("orange builtin")
+            .clone();
+        let bytes = encode_state_bytes(&theme, "wait", CursorScale::default()).unwrap();
+
+        // Raw chunk layout matches what `windows_load.rs`-style tests parse.
+        assert_eq!(&bytes[0..4], b"RIFF");
+        assert_eq!(&bytes[8..12], b"ACON");
+        assert_eq!(&bytes[12..16], b"anih");
+        let anih_len = u32::from_le_bytes(bytes[16..20].try_into().unwrap()) as usize;
+        assert_eq!(anih_len, ANI_HEADER_SIZE);
+        let anih = &bytes[20..20 + ANI_HEADER_SIZE];
+        assert_eq!(u32::from_le_bytes(anih[0..4].try_into().unwrap()), 36);
+        assert_eq!(u32::from_le_bytes(anih[4..8].try_into().unwrap()), 126); // cFrames
+        assert_eq!(u32::from_le_bytes(anih[8..12].try_into().unwrap()), 126); // cSteps
+        let expected_jiffies = frame_jiffies(0.03125);
+        // 31.25 ms is 1.875 jiffies; the existing round-to-nearest rule stores 2.
+        assert_eq!(expected_jiffies, 2);
+        assert_eq!(
+            u32::from_le_bytes(anih[28..32].try_into().unwrap()),
+            expected_jiffies
+        );
+        assert_eq!(
+            u32::from_le_bytes(anih[32..36].try_into().unwrap()),
+            ANI_FLAG_ICON
+        );
+
+        let rate_offset = 20 + ANI_HEADER_SIZE;
+        assert_eq!(&bytes[rate_offset..rate_offset + 4], b"rate");
+        assert_eq!(
+            u32::from_le_bytes(bytes[rate_offset + 4..rate_offset + 8].try_into().unwrap()),
+            126 * 4
+        );
+        for index in 0..126 {
+            let start = rate_offset + 8 + index * 4;
+            assert_eq!(
+                u32::from_le_bytes(bytes[start..start + 4].try_into().unwrap()),
+                expected_jiffies,
+                "rate entry {index}"
+            );
+        }
+
+        let info = verify_ani(&bytes).unwrap();
+        assert_eq!(info.frame_count, 126);
+        assert_eq!(info.default_rate, expected_jiffies);
+        assert_eq!(info.rates, vec![expected_jiffies; 126]);
+        assert_eq!(info.frames.len(), 126);
+        // Wait and AppStarting both point at this single wait.ani file.
+        let wait_slots: Vec<(&str, &str)> = SLOT_DEFS
+            .iter()
+            .filter(|slot| slot.state == "wait")
+            .map(|slot| (slot.role, slot.file))
+            .collect();
+        assert_eq!(
+            wait_slots,
+            vec![("AppStarting", "wait.ani"), ("Wait", "wait.ani")]
+        );
     }
 
     #[test]

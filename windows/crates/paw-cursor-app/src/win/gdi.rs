@@ -41,6 +41,152 @@ pub fn shutdown_gdiplus(token: usize) {
     }
 }
 
+/// Measure a single line of text with the same GDI+ font/style used by
+/// [`Painter::text`], including the same DPI scale factor, and return the
+/// result in logical pixels. Falls back to the heuristic estimate if GDI+
+/// cannot create the temporary measuring surface.
+pub fn measure_text_width(
+    text: &str,
+    size_px: f32,
+    bold: bool,
+    font_name: &str,
+    scale: f32,
+) -> f32 {
+    if text.is_empty() {
+        return 0.0;
+    }
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    let family_w = wide(font_name);
+    let mut family: *mut GpFontFamily = null_mut();
+    let mut status = unsafe {
+        GdipCreateFontFamilyFromName(family_w.as_ptr(), null_mut(), &mut family)
+    };
+    if status != 0 || family.is_null() {
+        let fallback = wide("Segoe UI");
+        status = unsafe {
+            GdipCreateFontFamilyFromName(fallback.as_ptr(), null_mut(), &mut family)
+        };
+        if status != 0 || family.is_null() {
+            return text_width_estimate(text, size_px);
+        }
+    }
+    let mut font: *mut GpFont = null_mut();
+    let style = if bold { FontStyleBold } else { FontStyleRegular };
+    let status =
+        unsafe { GdipCreateFont(family, size_px * scale, style, UnitPixel, &mut font) };
+    if status != 0 || font.is_null() {
+        unsafe {
+            GdipDeleteFontFamily(family);
+        }
+        return text_width_estimate(text, size_px);
+    }
+    let pixels = [0u8; 4];
+    let mut bitmap: *mut GpBitmap = null_mut();
+    let mut width = text_width_estimate(text, size_px);
+    let bitmap_status = unsafe {
+        GdipCreateBitmapFromScan0(
+            1,
+            1,
+            4,
+            PIXEL_FORMAT_32BPP_PARGB,
+            pixels.as_ptr(),
+            &mut bitmap,
+        )
+    };
+    if bitmap_status == 0 && !bitmap.is_null() {
+        let mut graphics: *mut GpGraphics = null_mut();
+        if unsafe { GdipGetImageGraphicsContext(bitmap as *mut GpImage, &mut graphics) } == 0
+            && !graphics.is_null()
+        {
+            unsafe {
+                GdipSetPageUnit(graphics, UnitPixel);
+            }
+            let mut format: *mut GpStringFormat = null_mut();
+            let mut format_ok =
+                unsafe { GdipStringFormatGetGenericTypographic(&mut format) == 0 };
+            if !format_ok || format.is_null() {
+                format_ok =
+                    unsafe { GdipCreateStringFormat(0, 0x0409, &mut format) == 0 };
+            }
+            if format_ok && !format.is_null() {
+                unsafe {
+                    GdipSetStringFormatAlign(format, StringAlignmentNear);
+                    GdipSetStringFormatLineAlign(format, StringAlignmentCenter);
+                    GdipSetStringFormatTrimming(format, StringTrimmingEllipsisCharacter);
+                    GdipSetStringFormatFlags(format, StringFormatFlagsNoWrap);
+                }
+                let wide_text: Vec<u16> = text.encode_utf16().collect();
+                let layout = RectF {
+                    X: 0.0,
+                    Y: 0.0,
+                    Width: 4096.0 * scale,
+                    Height: 128.0 * scale,
+                };
+                let mut bounds = RectF {
+                    X: 0.0,
+                    Y: 0.0,
+                    Width: 0.0,
+                    Height: 0.0,
+                };
+                let measure_status = unsafe {
+                    GdipMeasureString(
+                        graphics,
+                        wide_text.as_ptr(),
+                        wide_text.len() as i32,
+                        font,
+                        &layout,
+                        format,
+                        &mut bounds,
+                        null_mut(),
+                        null_mut(),
+                    )
+                };
+                if measure_status == 0 && bounds.Width.is_finite() && bounds.Width > 0.0 {
+                    width = bounds.Width / scale;
+                }
+            }
+            if !format.is_null() {
+                unsafe {
+                    GdipDeleteStringFormat(format);
+                }
+            }
+            unsafe {
+                GdipDeleteGraphics(graphics);
+            }
+        }
+        unsafe {
+            GdipDisposeImage(bitmap as *mut GpImage);
+        }
+    }
+    unsafe {
+        GdipDeleteFont(font);
+        GdipDeleteFontFamily(family);
+    }
+    width
+}
+
+pub fn text_width_estimate(text: &str, size_px: f32) -> f32 {
+    // Rough measure used only as a fallback for small pill widths; CJK glyphs
+    // are ~1em.
+    let mut w = 0.0;
+    for ch in text.chars() {
+        w += if ch.is_ascii() {
+            if ch.is_ascii_uppercase() || ch.is_ascii_digit() {
+                size_px * 0.62
+            } else {
+                size_px * 0.52
+            }
+        } else {
+            size_px * 1.0
+        };
+    }
+    w
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Align {
     Left,
@@ -378,20 +524,7 @@ impl Painter {
     }
 
     pub fn text_width_estimate(text: &str, size_px: f32) -> f32 {
-        // Rough measure used only for small pill widths; CJK glyphs are ~1em.
-        let mut w = 0.0;
-        for ch in text.chars() {
-            w += if ch.is_ascii() {
-                if ch.is_ascii_uppercase() || ch.is_ascii_digit() {
-                    size_px * 0.62
-                } else {
-                    size_px * 0.52
-                }
-            } else {
-                size_px * 1.0
-            };
-        }
-        w
+        text_width_estimate(text, size_px)
     }
 
     /// Draw straight-alpha RGBA pixels into a logical destination rectangle.

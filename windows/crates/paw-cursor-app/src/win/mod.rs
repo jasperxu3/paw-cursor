@@ -7,8 +7,8 @@ pub mod render;
 pub mod worker;
 
 use crate::ui::{
-    hover_hit, main_layout, pt_from_scale, pt_from_slider_x, scale_from_pt, settings_layout, Hit,
-    Pressed, PreviewState, UiState, UpdateUi, View, WINDOW_HEIGHT, WINDOW_WIDTH,
+    hover_hit_for, main_layout, pt_from_scale, pt_from_slider_x, scale_from_pt, settings_layout,
+    Hit, Pressed, PreviewState, UiState, UpdateUi, View, WINDOW_HEIGHT, WINDOW_WIDTH,
 };
 use crate::op_events::{ApplyResult, PendingOps, RestoreResult};
 use gdi::{destroy_icon, hicon_from_rgba, init_gdiplus, render_tray_icon, shutdown_gdiplus, wide};
@@ -154,6 +154,8 @@ pub struct App {
     pub session: SessionState,
     pub ui: UiState,
     pub scale_pt: u32,
+    footer_settings_w: f32,
+    check_update_w: f32,
     debouncer: ScaleDebouncer,
     press: Option<Pressed>,
     down_hit: Hit,
@@ -215,6 +217,32 @@ fn system_uses_light_theme() -> bool {
         Ok(Some(value)) => value != 0,
         _ => true,
     }
+}
+
+fn ui_font_name(lang: Language) -> &'static str {
+    match lang {
+        Language::Zh => "Microsoft YaHei UI",
+        Language::En => "Segoe UI",
+    }
+}
+
+fn measure_ui_metrics(lang: Language, update: &UpdateUi, scale: f32) -> (f32, f32) {
+    let font = ui_font_name(lang);
+    // Measure the active (bold) footer label so the Settings button never
+    // clips in either language; the Chinese floor keeps its width at 70 px.
+    let settings_text_w = gdi::measure_text_width(
+        tr(lang, "foot.settings.label"),
+        10.5,
+        true,
+        font,
+        scale,
+    );
+    let update_label = crate::ui::update_button_label(lang, update);
+    let update_text_w = gdi::measure_text_width(update_label, 10.5, true, font, scale);
+    (
+        crate::ui::footer_settings_width(settings_text_w),
+        crate::ui::check_update_width(update_text_w),
+    )
 }
 
 fn run_key_state() -> Option<String> {
@@ -282,6 +310,9 @@ impl App {
         let scale_pt = pt_from_scale(config.cursor_scale);
         let autostart = run_key_state().is_some();
         let themes_root = root.join("Themes");
+        let ui = UiState::default();
+        let (footer_settings_w, check_update_w) =
+            measure_ui_metrics(config.language, &ui.update, 1.0);
         App {
             hinstance,
             host_hwnd,
@@ -299,8 +330,10 @@ impl App {
             themes_root,
             catalog: ThemeCatalog::builtin(),
             session,
-            ui: UiState::default(),
+            ui,
             scale_pt,
+            footer_settings_w,
+            check_update_w,
             debouncer: ScaleDebouncer::with_default_delay(),
             press: None,
             down_hit: Hit::None,
@@ -509,7 +542,40 @@ impl App {
     }
 
     fn compute_hit(&self, x: f32, y: f32) -> Hit {
-        hover_hit(self.ui.view, x, y, self.catalog.themes.len(), &self.ui)
+        hover_hit_for(
+            self.ui.view,
+            x,
+            y,
+            self.catalog.themes.len(),
+            &self.ui,
+            self.footer_settings_w,
+            self.check_update_w,
+        )
+    }
+
+    fn refresh_text_metrics(&mut self) {
+        let (footer_settings_w, check_update_w) =
+            measure_ui_metrics(self.config.language, &self.ui.update, self.scale);
+        self.footer_settings_w = footer_settings_w;
+        self.check_update_w = check_update_w;
+    }
+
+    /// Re-derive the active theme display name after a failed operation rolled
+    /// the session/config back, so the title fallback stays in sync too.
+    fn resync_active_theme_name(&mut self) {
+        self.active_theme_name = self
+            .session
+            .selected_theme_id
+            .as_deref()
+            .and_then(|id| self.catalog.find(id).map(|theme| theme.name.clone()))
+            .or_else(|| {
+                load_backup(&self.data_root)
+                    .ok()
+                    .flatten()
+                    .filter(|backup| backup.active)
+                    .map(|backup| backup.active_theme_name)
+            })
+            .unwrap_or_default();
     }
 
     fn select_theme_inner(&mut self, theme: Theme) -> bool {
@@ -1024,6 +1090,7 @@ fn show_panel(cell: &RefCell<App>) {
     {
         let mut app = cell.borrow_mut();
         app.scale = placement.scale;
+        app.refresh_text_metrics();
         app.blur_guard_until = Some(Instant::now() + Duration::from_millis(200));
         app.last_auto_hide_at = None;
     };
@@ -1324,6 +1391,7 @@ fn start_update_check(cell: &RefCell<App>, silent: bool) {
         app.update_inflight = true;
         if !silent {
             app.ui.update = UpdateUi::Checking;
+            app.refresh_text_metrics();
             app.invalidate();
         }
         (app.host_hwnd, app.events.clone(), app.config.update_channel, seq)
@@ -1361,6 +1429,7 @@ fn set_update_channel(cell: &RefCell<App>, channel: UpdateChannel) {
         app.config.update_channel = channel;
         app.save_config();
         app.ui.on_update_channel_changed();
+        app.refresh_text_metrics();
         if app.hover == Hit::FooterUpdate {
             app.hover = Hit::None;
         }
@@ -1452,12 +1521,14 @@ fn execute_click(cell: &RefCell<App>, hit: Hit) {
             let mut app = cell.borrow_mut();
             app.config.language = Language::Zh;
             app.save_config();
+            app.refresh_text_metrics();
             app.invalidate();
         }
         Hit::LangEn => {
             let mut app = cell.borrow_mut();
             app.config.language = Language::En;
             app.save_config();
+            app.refresh_text_metrics();
             app.invalidate();
         }
         Hit::OpenDir => open_themes_dir(cell),
@@ -1506,6 +1577,7 @@ fn on_dpi_changed(cell: &RefCell<App>, dpi: u32) {
         }
     }
     let mut app = cell.borrow_mut();
+    app.refresh_text_metrics();
     app.backbuffer = None;
     app.invalidate();
 }
@@ -1551,6 +1623,7 @@ fn drain_events(cell: &RefCell<App>) {
                                 app.session = old_session;
                                 app.scale_pt = pt_from_scale(app.config.cursor_scale);
                                 app.save_config();
+                                app.resync_active_theme_name();
                                 app.refresh_preview();
                                 need_tray = true;
                             }
@@ -1586,6 +1659,7 @@ fn drain_events(cell: &RefCell<App>) {
                                 app.session = old_session;
                                 app.scale_pt = pt_from_scale(app.config.cursor_scale);
                                 app.save_config();
+                                app.resync_active_theme_name();
                                 app.refresh_preview();
                                 need_tray = true;
                             }
@@ -1643,6 +1717,7 @@ fn drain_events(cell: &RefCell<App>) {
                 if app.hover == Hit::FooterUpdate && !app.ui.update_icon_visible() {
                     app.hover = Hit::None;
                 }
+                app.refresh_text_metrics();
                 app.invalidate();
             }
         }

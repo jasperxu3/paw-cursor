@@ -55,7 +55,7 @@
     6. 禁止把 `std::fs::canonicalize()` 的 `\\?\` 路径写入注册表或 `ShellExecuteW`；`Run` 键统一双引号包裹 `"<exe_path>"`。
   - **后台串行换肤与并发防护**：
     - 每次换肤输出到无碰撞目录 `%LOCALAPPDATA%\PawCursor\Active\gen-<unix_ms>-<pid>-<seq>\`。
-    - 所有注册表写与 `SystemParametersInfoW(SPI_SETCURSORS, 0, NULL, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE)` 在单一后台串行执行器按递增 `op_gen` 取消号执行；写注册表前复核 `op_gen` 未过期；还原、退出（关闭保留）及系统注销（`WM_ENDSESSION`）递增 `op_gen` 并等待在途事务结束后再执行还原。
+    - 所有注册表写与光标刷新（`SystemParametersInfoW(SPI_SETCURSORS, 0, NULL, SPIF_UPDATEINIFILE)`，成功后再用 `SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, …, SMTO_ABORTIFHUNG)` 尽力广播，广播失败不算换肤失败；刷新真失败时回滚注册表与 backup，保证界面状态和实际光标一致）在单一后台串行执行器按递增 `op_gen` 取消号执行；写注册表前复核 `op_gen` 未过期；还原、退出（关闭保留）及系统注销（`WM_ENDSESSION`）递增 `op_gen` 并等待在途事务结束后再执行还原。
     - 旧 `gen-*` 目录清理严格 best-effort（忽略句柄占用报错，下次启动/换肤/还原时顺带清扫）。
 - `.github/workflows/windows-build.yml`（CI 自动构建、单测与出包）：
   - 在 `windows-latest` 上执行：`cargo test --workspace` → `paw-cursor-cli` 校验并导出全部 8 套皮肤 + Win32 `LoadImageW`/`GetIconInfo` 加载校验 → `cargo build --release` → 打包 `PawCursor-windows-x64.zip` 并断言 **≤ 3 MB** → 上传 Artifact 供真机下载。

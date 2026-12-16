@@ -1,7 +1,7 @@
 //! Pure UI state, logical layout rectangles and interaction math (330 px wide,
 //! fixed height across Main <-> Settings so there is zero height jitter).
 
-use paw_cursor_core::{Config, Language, SessionState, UpdateChannel};
+use paw_cursor_core::{tr, Config, Language, SessionState, UpdateChannel};
 
 pub const WINDOW_WIDTH: f32 = 330.0;
 pub const HEADER_HEIGHT: f32 = 56.0;
@@ -412,6 +412,19 @@ pub fn format_effective_pt(scale: f64) -> u32 {
     pt_from_scale(scale)
 }
 
+/// Localized label for the settings page "check update" action, matching the
+/// update state currently shown by the UI.
+pub fn update_button_label(lang: Language, update: &UpdateUi) -> &'static str {
+    let key = match update {
+        UpdateUi::Idle => "update.check.btn",
+        UpdateUi::Checking => "update.checking.btn",
+        UpdateUi::UpToDate => "update.uptodate.btn",
+        UpdateUi::Available { .. } => "update.found.btn",
+        UpdateUi::Failed => "update.failed.btn",
+    };
+    tr(lang, key)
+}
+
 // ---------------- Settings layout (scrollable, fixed viewport height) ----------------
 
 pub const SETTINGS_CONTENT_HEIGHT: f32 = 852.0;
@@ -465,6 +478,10 @@ fn vrect(x: f32, virtual_y: f32, w: f32, h: f32, scroll: f32) -> Rect {
 }
 
 pub fn settings_layout(scroll: f32) -> SettingsLayout {
+    settings_layout_for(scroll, CHECK_UPDATE_MIN_W)
+}
+
+pub fn settings_layout_for(scroll: f32, check_update_width: f32) -> SettingsLayout {
     let scroll = clamp_settings_scroll(scroll);
     let x = settings_content_x();
     let w = settings_content_w();
@@ -508,7 +525,12 @@ pub fn settings_layout(scroll: f32) -> SettingsLayout {
     let ch_x = x + w - 12.0 - channel_w;
     let channel_stable = vrect(ch_x + 2.0, 478.0 + 12.0, ch_half, 26.0, scroll);
     let channel_beta = vrect(ch_x + 2.0 + ch_half, 478.0 + 12.0, ch_half, 26.0, scroll);
-    let check_update = vrect(x + w - 12.0 - 82.0, 478.0 + 78.0, 82.0, 28.0, scroll);
+    let check_update_w = if check_update_width.is_finite() {
+        check_update_width.max(CHECK_UPDATE_MIN_W)
+    } else {
+        CHECK_UPDATE_MIN_W
+    };
+    let check_update = vrect(x + w - 12.0 - check_update_w, 478.0 + 78.0, check_update_w, 28.0, scroll);
 
     // Feedback card: y 626..722.
     let feedback_card = vrect(x, 626.0, w, 96.0, scroll);
@@ -562,9 +584,54 @@ pub fn error_banner_layout() -> (Rect, Rect) {
     (banner, close)
 }
 
+pub const FOOTER_SETTINGS_LEFT_PAD: f32 = 26.0;
+pub const FOOTER_SETTINGS_RIGHT_PAD: f32 = 4.0;
+pub const FOOTER_SETTINGS_MIN_W: f32 = 70.0;
+pub const CHECK_UPDATE_MIN_W: f32 = 82.0;
+pub const CHECK_UPDATE_H_PAD: f32 = 24.0;
+
+/// Width of the footer Settings button from its measured label width, keeping
+/// the 26 px left padding (gear + gap), 4 px right padding and a 70 px floor so
+/// the Chinese button stays pixel-identical.
+pub fn footer_settings_width(text_width: f32) -> f32 {
+    let measured = if text_width.is_finite() && text_width > 0.0 {
+        text_width
+    } else {
+        0.0
+    };
+    // The 1 px slack absorbs GDI+ overhang/rounding so the label never
+    // ellipsizes at the exact measured boundary; the 70 px floor still wins
+    // for the Chinese label.
+    (FOOTER_SETTINGS_LEFT_PAD + measured + FOOTER_SETTINGS_RIGHT_PAD + 1.0)
+        .ceil()
+        .max(FOOTER_SETTINGS_MIN_W)
+}
+
+/// Width of the settings-page check-update button from its measured label
+/// width; keeps the Chinese 82 px layout as the floor.
+pub fn check_update_width(text_width: f32) -> f32 {
+    let measured = if text_width.is_finite() && text_width > 0.0 {
+        text_width
+    } else {
+        0.0
+    };
+    (measured + CHECK_UPDATE_H_PAD)
+        .ceil()
+        .max(CHECK_UPDATE_MIN_W)
+}
+
 pub fn footer_layout(show_update: bool) -> FooterLayout {
+    footer_layout_for(show_update, FOOTER_SETTINGS_MIN_W)
+}
+
+pub fn footer_layout_for(show_update: bool, settings_width: f32) -> FooterLayout {
     let y = HEADER_HEIGHT + BODY_HEIGHT;
-    let settings = Rect::new(WINDOW_WIDTH - 10.0 - 70.0, y + 9.5, 70.0, 29.0);
+    let settings_w = if settings_width.is_finite() {
+        settings_width.max(FOOTER_SETTINGS_MIN_W)
+    } else {
+        FOOTER_SETTINGS_MIN_W
+    };
+    let settings = Rect::new(WINDOW_WIDTH - 10.0 - settings_w, y + 9.5, settings_w, 29.0);
     let update = if show_update {
         Some(Rect::new(settings.x - 10.0 - 29.0, y + 9.5, 29.0, 29.0))
     } else {
@@ -609,6 +676,27 @@ pub enum Hit {
 }
 
 pub fn hover_hit(view: View, x: f32, y: f32, theme_count: usize, ui: &UiState) -> Hit {
+    hover_hit_for(
+        view,
+        x,
+        y,
+        theme_count,
+        ui,
+        FOOTER_SETTINGS_MIN_W,
+        CHECK_UPDATE_MIN_W,
+    )
+}
+
+/// Localized hit-testing using the same measured widths as the renderer.
+pub fn hover_hit_for(
+    view: View,
+    x: f32,
+    y: f32,
+    theme_count: usize,
+    ui: &UiState,
+    footer_settings_width: f32,
+    check_update_width: f32,
+) -> Hit {
     if ui.banner_error.is_some() {
         let (banner, close) = error_banner_layout();
         if close.contains(x, y) {
@@ -625,7 +713,7 @@ pub fn hover_hit(view: View, x: f32, y: f32, theme_count: usize, ui: &UiState) -
     if header.rect.contains(x, y) {
         return Hit::None;
     }
-    let footer = footer_layout(ui.update_icon_visible());
+    let footer = footer_layout_for(ui.update_icon_visible(), footer_settings_width);
     if footer.quit.contains(x, y) {
         return Hit::FooterQuit;
     }
@@ -667,7 +755,7 @@ pub fn hover_hit(view: View, x: f32, y: f32, theme_count: usize, ui: &UiState) -
             if y < HEADER_HEIGHT || y > HEADER_HEIGHT + BODY_HEIGHT {
                 return Hit::None;
             }
-            let l = settings_layout(ui.settings_scroll);
+            let l = settings_layout_for(ui.settings_scroll, check_update_width);
             if l.scrollbar_track.contains(x, y) {
                 return Hit::SettingsScrollbar;
             }
@@ -939,6 +1027,117 @@ mod tests {
             hover_hit(View::Main, update.x + 5.0, update.y + 5.0, 8, &ui),
             Hit::FooterUpdate
         );
+    }
+
+    #[test]
+    fn footer_settings_width_adapts_to_measured_label_and_keeps_chinese_width() {
+        // Chinese label ("设置", ~21 px) stays on the original 70 px button.
+        assert_eq!(footer_settings_width(21.0), 70.0);
+        assert_eq!(footer_settings_width(0.0), 70.0);
+        // English "Settings" (~40 px) grows just enough to keep 26 left + 4 right.
+        let english_w = footer_settings_width(40.4);
+        assert_eq!(english_w, 72.0);
+        assert_eq!(footer_settings_width(43.0), 74.0);
+
+        let default = footer_layout_for(false, FOOTER_SETTINGS_MIN_W);
+        let english = footer_layout_for(false, english_w);
+        assert_eq!(english.settings.x + english.settings.w, WINDOW_WIDTH - 10.0);
+        assert_eq!(english.settings.w, english_w);
+        assert_eq!(default.settings.w, 70.0);
+        // The update icon keeps its 10 px gap and shifts left with the wider
+        // Settings button.
+        let with_update = footer_layout_for(true, english_w);
+        let update = with_update.update.expect("update rect");
+        assert!((with_update.settings.x - update.right() - 10.0).abs() < 0.01);
+        assert!(default.settings.x > english.settings.x);
+        assert!(default.quit.right() < english.settings.x);
+
+        let ui = UiState::default();
+        assert_eq!(
+            hover_hit_for(
+                View::Main,
+                english.settings.x + 2.0,
+                english.settings.y + 2.0,
+                8,
+                &ui,
+                english_w,
+                CHECK_UPDATE_MIN_W,
+            ),
+            Hit::FooterSettings
+        );
+        // The widened button's left boundary moved left; just outside it is empty.
+        assert_eq!(
+            hover_hit_for(
+                View::Main,
+                english.settings.x - 2.0,
+                default.settings.y + 2.0,
+                8,
+                &ui,
+                english_w,
+                CHECK_UPDATE_MIN_W,
+            ),
+            Hit::None
+        );
+    }
+
+    #[test]
+    fn check_update_button_width_adapts_without_squeezing_update_text() {
+        assert_eq!(check_update_width(42.0), 82.0);
+        assert_eq!(check_update_width(0.0), 82.0);
+        let long_w = check_update_width(86.0);
+        assert_eq!(long_w, 110.0);
+        let default_layout = settings_layout(0.0);
+        let wide_layout = settings_layout_for(0.0, long_w);
+        assert_eq!(default_layout.check_update.w, 82.0);
+        assert_eq!(wide_layout.check_update.w, long_w);
+        assert_eq!(
+            wide_layout.check_update.right(),
+            settings_content_x() + settings_content_w() - 12.0
+        );
+        // Update name/description keep at least 4 px before the wider button.
+        let text_w = wide_layout.update_card.w - 28.0 - wide_layout.check_update.w;
+        assert!(text_w > 0.0);
+        assert!(
+            wide_layout.update_card.x + 12.0 + text_w + 4.0 <= wide_layout.check_update.x
+        );
+        let scrolled = {
+            let mut ui = UiState::default();
+            ui.settings_scroll = 320.0;
+            ui
+        };
+        let lower = settings_layout_for(320.0, long_w);
+        assert_eq!(
+            hover_hit_for(
+                View::Settings,
+                lower.check_update.x + 2.0,
+                lower.check_update.y + 2.0,
+                8,
+                &scrolled,
+                FOOTER_SETTINGS_MIN_W,
+                long_w,
+            ),
+            Hit::CheckUpdate
+        );
+        assert_eq!(
+            hover_hit_for(
+                View::Settings,
+                lower.check_update.x + 2.0,
+                lower.check_update.y + 2.0,
+                8,
+                &scrolled,
+                FOOTER_SETTINGS_MIN_W,
+                CHECK_UPDATE_MIN_W,
+            ),
+            Hit::None
+        );
+        assert_eq!(
+            update_button_label(Language::En, &UpdateUi::Available {
+                version: "1.5.0".into(),
+                url: "https://example.invalid".into(),
+            }),
+            "Download Update"
+        );
+        assert_eq!(update_button_label(Language::Zh, &UpdateUi::Failed), "重试");
     }
 
     #[test]

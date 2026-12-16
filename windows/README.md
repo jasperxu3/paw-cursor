@@ -18,7 +18,7 @@ Windows 10/11 x64 的 Rust 原生实现（不依赖 Electron/WebView2/.NET，绿
 - **托盘交互**：左键展开/收起；右键原生菜单「打开小视窗 / 还原系统鼠标 / 退出应用」严格配 `SetForegroundWindow` + `PostMessageW(WM_NULL)`。失焦 `WM_ACTIVATE(WA_INACTIVE)` 自动隐藏并带 ~200 ms 防反跳；按 `Esc` 收起。弹窗用 `Shell_NotifyIconGetRect` + `MonitorFromPoint` + `GetDpiForMonitor` + `rcWork` 钳位，关闭后释放预览缓存与双缓冲位图。
 - **柔白/暖炭暗色小视窗（GDI+ 抗锯齿双缓冲）**：逻辑宽 `330 px`、总高 `570 px`，主页↔设置页顶栏/中区/底栏严格锁定 0px 抖动；顶栏两行无 Logo + 右上还原按钮（活跃会话期间即使自定义目录被删也可点）；实时预览舞台按 `alpha > 8` 像素包围盒光学居中（保留 `link` 相对 `arrow` 真实缩小比例），支持 6 态微胶囊、系统鼠标态固定居中经典 Windows 白底黑边箭头且 6 态灰显；4×2 猫爪卡片网格；滑块跟随 Popper 气泡（`0.75× · 24 pt`）；左下低调退出应用 + 右下设置按钮（再点返回主页）；更新图标按钮仅在后台静默检测确认有可用新版本时显示（与设置按钮保持 `10px` 间距，带暖杏红点，hover 浮出「软件更新 / Check Updates」，点击直接打开下载页），无更新、初始态、检查中、已是最新或失败时彻底隐藏且不可点击。
 - **设置页（固定同高、滚轮/拖动纵向滚动）**：开机自启（`HKCU\...\Run\PawCursor` 严格双引号包裹路径，打开面板时自动同步移动后的 exe 路径）、退出时保留（默认开；关闭则退出/注销前还原并清空选择）、外观浅/暗、中/English 实时切换、自定义目录（先 `create_dir_all` 再打开资源管理器）、稳定版/测试版通道、问题反馈 `jasperxu3@gmail.com`（邮件/复制邮箱）、最底部居中纯白底彩色 App Logo + `Paw Cursor` + `by Meowhile` + 版本号。
-- **后台串行执行与并发防护**：所有 `.cur`/`.ani` 写入、注册表（光标 17 槽位 + Run 键）与 `SystemParametersInfoW(SPI_SETCURSORS, 0, NULL, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE)` 都在单一后台线程按递增 `op_gen` 执行；写注册表前复核 `op_gen` 未过期。滑块 150 ms 防抖；切换/还原/退出立即取消待执行防抖；`WM_QUERYENDSESSION`/`WM_ENDSESSION` 在关闭保留时递增 `op_gen` 等事务结束再还原。禁用 `std::fs::canonicalize()` 的 `\\?\` 路径。
+- **后台串行执行与并发防护**：所有 `.cur`/`.ani` 写入、注册表（光标 17 槽位 + Run 键）与 `SystemParametersInfoW(SPI_SETCURSORS, 0, NULL, SPIF_UPDATEINIFILE)`（成功后再用 `SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, SPI_SETCURSORS, …, 1000 ms)` 尽力广播，广播失败忽略）都在单一后台线程按递增 `op_gen` 执行；写注册表前复核 `op_gen` 未过期。滑块 150 ms 防抖；切换/还原/退出立即取消待执行防抖；`WM_QUERYENDSESSION`/`WM_ENDSESSION` 在关闭保留时递增 `op_gen` 等事务结束再还原。禁用 `std::fs::canonicalize()` 的 `\\?\` 路径。
 - **自定义猫爪热加载**：每次展开小视窗重扫 `%LOCALAPPDATA%\PawCursor\Themes\`；损坏目录跳过，不影响内置 8 套与当前会话。
 
 > **Mac / Windows 等待动画分工**：Mac 每套皮肤使用本猫专属的 24 帧 `wait`（52 ms/帧、四档倍率，原生循环）；Windows 内置 8 套皮肤统一使用 `art/wait-chain/` 的 126 帧 6 猫接力等待光标（31.25 ms/帧、64×64 `@2x`，8 套共用一份），在 `paw-cursor-core/build.rs` 编译期核对 126 帧齐全与尺寸后嵌入，内置资源总计仍 ≤ 1 MiB。
@@ -51,6 +51,8 @@ paw-cursor-cli.exe restore
 `--scale` 只接受 `0.5 … 1.0` 内的有限数字；`apply`/`restore` 在非 Windows 平台返回明确提示且不修改任何系统状态。实机换肤后请务必 `restore`；`PawCursor.exe` 与 CLI 共享同一份 `backup.json` / `config.json` / `Active/` 契约。
 
 > **Windows SmartScreen**：首版不做代码签名，首次下载运行 `PawCursor.exe` 或 `paw-cursor-cli.exe` 时可能提示「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」即可。程序免管理员权限，无 UAC 弹窗、无控制台黑框。
+>
+> **智能应用控制**：若 Windows 11 开启了「智能应用控制」（Windows 安全中心 → 应用和浏览器控制 → 智能应用控制），未签名的 `PawCursor.exe` 会被直接阻止运行；请先将它设为「关闭」后再运行。
 
 ## 本地验证与 CI
 
@@ -60,7 +62,7 @@ paw-cursor-cli.exe restore
 export PATH="$HOME/.cargo/bin:$PATH"
 export CARGO_TARGET_DIR="$PWD/.run/windows-tray-app/target"
 
-# 全 workspace 单测（核心 + CLI + App 纯 UI/布局/色板逻辑；共 93 项）
+# 全 workspace 单测（核心 + CLI + App 纯 UI/布局/色板逻辑；共 107 项）
 cargo test --manifest-path windows/Cargo.toml --workspace
 
 # Windows 目标静态检查（验证全部 Win32 / GDI+ / WinHTTP 代码与 windows-sys features）
@@ -84,6 +86,8 @@ GitHub Actions 流水线 `.github/workflows/windows-build.yml` 在 `push` 到 `w
 ## Windows 10/11 真机验收清单
 
 从 CI Artifact 下载 `PawCursor-windows-x64.zip`（或 `PawCursor.exe`）与 `paw-cursor-cli.exe`，在 Windows 10/11 x64 上以普通用户（非管理员）运行：
+
+> **独立桌面自动化验收提示**：使用 WorkBuddy 等 Computer Use 工具在「独立桌面」做自动化验收时，工具要求 Windows 账户设有登录密码，否则无法开启独立桌面；且独立桌面里 `SPI_SETCURSORS` 广播可能失败、截图只能拍到动画光标首帧，这类结论需在主桌面复核。
 
 ### 切片 1 · 命令行
 - [ ] `paw-cursor-cli.exe list` 按推荐顺序列出 8 套内置猫爪（`orange`、`black`、`calico`、`tuxedo`、`blue-white`、`white`、`silver-tabby`、`siamese`）；放入自定义目录后能列出，损坏目录被跳过并提示。

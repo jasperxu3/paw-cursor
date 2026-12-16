@@ -81,6 +81,10 @@ pub struct MockRegistry {
     pub refresh_count: usize,
     pub fail_refresh: bool,
     pub fail_writes: bool,
+    /// Total write/delete calls attempted so far.
+    pub write_count: usize,
+    /// 1-based write/delete call number that should fail (test helper).
+    pub fail_write_at: Option<usize>,
 }
 
 impl MockRegistry {
@@ -90,6 +94,14 @@ impl MockRegistry {
 
     fn entries(&self, subkey: &str) -> &[(String, MockValue)] {
         self.keys.get(subkey).map(|v| v.as_slice()).unwrap_or(&[])
+    }
+
+    fn check_write(&mut self) -> Result<()> {
+        self.write_count += 1;
+        if self.fail_writes || self.fail_write_at == Some(self.write_count) {
+            return Err("mock registry write failure".into());
+        }
+        Ok(())
     }
 }
 
@@ -133,9 +145,7 @@ impl CursorRegistry for MockRegistry {
         kind: RegStringKind,
         value: &str,
     ) -> Result<()> {
-        if self.fail_writes {
-            return Err("mock registry write failure".into());
-        }
+        self.check_write()?;
         let entries = self.keys.entry(subkey.to_string()).or_default();
         if let Some((_, stored)) = entries
             .iter_mut()
@@ -158,9 +168,7 @@ impl CursorRegistry for MockRegistry {
     }
 
     fn write_dword(&mut self, subkey: &str, name: &str, value: u32) -> Result<()> {
-        if self.fail_writes {
-            return Err("mock registry write failure".into());
-        }
+        self.check_write()?;
         let entries = self.keys.entry(subkey.to_string()).or_default();
         if let Some((_, stored)) = entries
             .iter_mut()
@@ -174,9 +182,7 @@ impl CursorRegistry for MockRegistry {
     }
 
     fn delete_value(&mut self, subkey: &str, name: &str) -> Result<()> {
-        if self.fail_writes {
-            return Err("mock registry delete failure".into());
-        }
+        self.check_write()?;
         if let Some(entries) = self.keys.get_mut(subkey) {
             entries.retain(|(stored_name, _)| !ascii_eq_ignore_case(stored_name, name));
         }
@@ -514,7 +520,43 @@ pub fn apply_theme_checked(
         RegStringKind::RegSz,
         &theme.name,
     )?;
-    registry.refresh_cursors()?;
+    if let Err(refresh_err) = registry.refresh_cursors() {
+        // Registry writes already happened, so restore the state that both the
+        // active backup and the UI rollback expect: either the previously
+        // active paw generation or the original system snapshot.
+        let mut rollback_err: Option<CoreError> = None;
+        match previous_backup.as_ref().filter(|previous| previous.active) {
+            Some(previous) => {
+                record_rollback_error(
+                    &mut rollback_err,
+                    write_active_theme_state(
+                        registry,
+                        &previous.active_gen_dir,
+                        &previous.active_theme_name,
+                    ),
+                );
+                record_rollback_error(&mut rollback_err, save_backup(root, previous));
+            }
+            None => {
+                record_rollback_error(
+                    &mut rollback_err,
+                    write_snapshot_state(
+                        registry,
+                        &backup.scheme_source,
+                        &backup.default_scheme,
+                        &backup.slots,
+                    ),
+                );
+                let mut inactive = backup.clone();
+                inactive.active = false;
+                record_rollback_error(&mut rollback_err, save_backup(root, &inactive));
+            }
+        }
+        // Best effort: align the on-screen cursor with the rolled-back registry.
+        let _ = registry.refresh_cursors();
+        let _ = fs::remove_dir_all(&gen_dir);
+        return Err(with_rollback_error(refresh_err, rollback_err));
+    }
 
     cleanup_generation_dirs(root, Some(&gen_dir));
     Ok(ApplyOutcome {
@@ -546,6 +588,84 @@ fn restore_string_value(
     }
 }
 
+fn record_rollback_error(slot: &mut Option<CoreError>, result: Result<()>) {
+    if let Err(err) = result {
+        if slot.is_none() {
+            *slot = Some(err);
+        }
+    }
+}
+
+fn with_rollback_error(original: CoreError, rollback: Option<CoreError>) -> CoreError {
+    match rollback {
+        Some(rollback_err) => {
+            CoreError::new(format!("{original}；回滚也失败：{rollback_err}"))
+        }
+        None => original,
+    }
+}
+
+/// Write a snapshot of the pre-apply registry state back to `HKCU\Control Panel\Cursors`.
+fn write_snapshot_state(
+    registry: &mut dyn CursorRegistry,
+    scheme_source: &SchemeSourceBackup,
+    default_scheme: &StringBackup,
+    slots: &[SlotBackup],
+) -> Result<()> {
+    if scheme_source.exists {
+        let value = scheme_source
+            .value
+            .ok_or_else(|| CoreError::new("backup Scheme Source is missing its value"))?;
+        registry.write_dword(CURSORS_SUBKEY, SCHEME_SOURCE_VALUE, value)?;
+    } else {
+        registry.delete_value(CURSORS_SUBKEY, SCHEME_SOURCE_VALUE)?;
+    }
+
+    restore_string_value(registry, DEFAULT_VALUE_NAME, default_scheme)?;
+
+    for slot in slots {
+        if slot.exists {
+            let kind = slot.value_type.ok_or_else(|| {
+                CoreError::new(format!("backup slot `{}` is missing value type", slot.key))
+            })?;
+            let value = slot.value.as_deref().ok_or_else(|| {
+                CoreError::new(format!("backup slot `{}` is missing value", slot.key))
+            })?;
+            registry.write_string(CURSORS_SUBKEY, &slot.key, kind, value)?;
+        } else {
+            registry.delete_value(CURSORS_SUBKEY, &slot.key)?;
+        }
+    }
+    Ok(())
+}
+
+/// Point all 17 cursor slots (and the scheme display name) at an active
+/// generation directory, matching the state written by `apply_theme_checked`.
+fn write_active_theme_state(
+    registry: &mut dyn CursorRegistry,
+    gen_dir: &str,
+    theme_name: &str,
+) -> Result<()> {
+    let gen_path = Path::new(gen_dir);
+    for slot in SLOT_DEFS {
+        let file_path = strip_verbatim_prefix_path(&gen_path.join(slot.file));
+        registry.write_string(
+            CURSORS_SUBKEY,
+            slot.role,
+            RegStringKind::RegSz,
+            &file_path,
+        )?;
+    }
+    registry.write_dword(CURSORS_SUBKEY, SCHEME_SOURCE_VALUE, 0)?;
+    registry.write_string(
+        CURSORS_SUBKEY,
+        DEFAULT_VALUE_NAME,
+        RegStringKind::RegSz,
+        theme_name,
+    )?;
+    Ok(())
+}
+
 #[derive(Debug, Clone)]
 pub struct RestoreOutcome {
     pub restored_theme_id: String,
@@ -570,33 +690,37 @@ pub fn restore_theme(root: &Path, registry: &mut dyn CursorRegistry) -> Result<R
         )));
     }
 
-    if backup.scheme_source.exists {
-        let value = backup
-            .scheme_source
-            .value
-            .ok_or_else(|| CoreError::new("backup Scheme Source is missing its value"))?;
-        registry.write_dword(CURSORS_SUBKEY, SCHEME_SOURCE_VALUE, value)?;
-    } else {
-        registry.delete_value(CURSORS_SUBKEY, SCHEME_SOURCE_VALUE)?;
+    if let Err(write_err) = write_snapshot_state(
+        registry,
+        &backup.scheme_source,
+        &backup.default_scheme,
+        &backup.slots,
+    ) {
+        // A partial snapshot write leaves the registry mixed; point it back at
+        // the active generation, keep `active=true` and return the write error.
+        let rollback_err = write_active_theme_state(
+            registry,
+            &backup.active_gen_dir,
+            &backup.active_theme_name,
+        )
+        .err();
+        let _ = registry.refresh_cursors();
+        return Err(with_rollback_error(write_err, rollback_err));
     }
 
-    restore_string_value(registry, DEFAULT_VALUE_NAME, &backup.default_scheme)?;
-
-    for slot in &backup.slots {
-        if slot.exists {
-            let kind = slot.value_type.ok_or_else(|| {
-                CoreError::new(format!("backup slot `{}` is missing value type", slot.key))
-            })?;
-            let value = slot.value.as_deref().ok_or_else(|| {
-                CoreError::new(format!("backup slot `{}` is missing value", slot.key))
-            })?;
-            registry.write_string(CURSORS_SUBKEY, &slot.key, kind, value)?;
-        } else {
-            registry.delete_value(CURSORS_SUBKEY, &slot.key)?;
-        }
+    if let Err(refresh_err) = registry.refresh_cursors() {
+        // Keep registry, active backup flag and the App's reverted session in
+        // agreement by restoring the active paw pointers until restore retries.
+        let rollback_err = write_active_theme_state(
+            registry,
+            &backup.active_gen_dir,
+            &backup.active_theme_name,
+        )
+        .err();
+        // Best effort: align the on-screen cursor with the rolled-back registry.
+        let _ = registry.refresh_cursors();
+        return Err(with_rollback_error(refresh_err, rollback_err));
     }
-
-    registry.refresh_cursors()?;
 
     backup.active = false;
     save_backup(root, &backup)?;
@@ -987,12 +1111,258 @@ mod tests {
         reg.fail_refresh = true;
         assert!(restore_theme(&root, &mut reg).is_err());
         assert!(load_backup(&root).unwrap().unwrap().active);
-        assert_eq!(reg.refresh_count, 2);
+        // Apply refresh + failed restore refresh + best-effort rollback refresh.
+        assert_eq!(reg.refresh_count, 3);
 
         reg.fail_refresh = false;
         restore_theme(&root, &mut reg).unwrap();
         assert!(!load_backup(&root).unwrap().unwrap().active);
+        assert_eq!(reg.refresh_count, 4);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn apply_refresh_failure_rolls_back_registry_and_backup_to_system_state() {
+        let root = temp_root("apply-refresh-fail-system");
+        let mut reg = seeded_registry();
+        let original_scheme = reg.query_dword(CURSORS_SUBKEY, SCHEME_SOURCE_VALUE).unwrap();
+        let original_default = reg.query_string(CURSORS_SUBKEY, DEFAULT_VALUE_NAME).unwrap();
+        let original_arrow = reg.query_string(CURSORS_SUBKEY, "arrow").unwrap();
+        let original_help = reg.query_string(CURSORS_SUBKEY, "Help").unwrap();
+        reg.fail_refresh = true;
+
+        let err = apply_theme(
+            &orange_theme(),
+            CursorScale::default(),
+            &root,
+            &mut reg,
+            ApplyOptions { now_ms: 100, pid: 5, seq: 1 },
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("refresh"));
+        // Failed refresh followed by one best-effort refresh of the rollback.
+        assert_eq!(reg.refresh_count, 2);
+
+        // Registry is back to the original snapshot and no stale active backup
+        // suggests a paw is applied.
+        assert_eq!(reg.query_dword(CURSORS_SUBKEY, SCHEME_SOURCE_VALUE).unwrap(), original_scheme);
+        assert_eq!(
+            reg.query_string(CURSORS_SUBKEY, DEFAULT_VALUE_NAME).unwrap(),
+            original_default
+        );
+        assert_eq!(reg.query_string(CURSORS_SUBKEY, "arrow").unwrap(), original_arrow);
+        assert_eq!(reg.query_string(CURSORS_SUBKEY, "Help").unwrap(), original_help);
+        for absent in ["Wait", "AppStarting", "No", "Person"] {
+            assert_eq!(reg.query_string(CURSORS_SUBKEY, absent).unwrap(), None);
+        }
+        let backup = load_backup(&root).unwrap().unwrap();
+        assert!(!backup.active);
+        assert!(!root.join("Active").join("gen-100-5-1").exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn switch_theme_refresh_failure_keeps_previous_active_theme_consistent() {
+        let root = temp_root("apply-refresh-fail-switch");
+        let mut reg = seeded_registry();
+        let first = apply_theme(
+            &orange_theme(),
+            CursorScale::new_clamped(0.75),
+            &root,
+            &mut reg,
+            ApplyOptions { now_ms: 1000, pid: 5, seq: 1 },
+        )
+        .unwrap();
+        assert_eq!(reg.refresh_count, 1);
+        let original_snapshot = load_backup(&root).unwrap().unwrap();
+        reg.fail_refresh = true;
+
+        let err = apply_theme(
+            &black_theme(),
+            CursorScale::new_clamped(0.5),
+            &root,
+            &mut reg,
+            ApplyOptions { now_ms: 2000, pid: 5, seq: 2 },
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("refresh"));
+        // First apply + failed switch refresh + rollback refresh.
         assert_eq!(reg.refresh_count, 3);
+
+        // Backup metadata and registry pointers both stay on the previous
+        // active orange generation so UI rollback and relaunch agree.
+        let backup = load_backup(&root).unwrap().unwrap();
+        assert!(backup.active);
+        assert_eq!(backup.active_theme_id, "orange");
+        assert_eq!(backup.active_theme_name, "橘猫爪");
+        assert_eq!(backup.active_scale, 0.75);
+        assert_eq!(
+            backup.active_gen_dir,
+            first.gen_dir.to_string_lossy().to_string()
+        );
+        assert_eq!(reg.query_dword(CURSORS_SUBKEY, SCHEME_SOURCE_VALUE).unwrap(), Some(0));
+        assert_eq!(
+            reg.query_string(CURSORS_SUBKEY, DEFAULT_VALUE_NAME).unwrap().unwrap().value,
+            "橘猫爪"
+        );
+        for slot in SLOT_DEFS {
+            let stored = reg.query_string(CURSORS_SUBKEY, slot.role).unwrap().unwrap();
+            assert_eq!(stored.kind, RegStringKind::RegSz, "slot {}", slot.role);
+            assert!(
+                stored.value.contains("gen-1000-5-1"),
+                "slot {} -> {}",
+                slot.role,
+                stored.value
+            );
+            assert!(Path::new(&stored.value).is_file(), "missing {}", stored.value);
+        }
+        assert!(first.gen_dir.exists(), "previous active generation must remain");
+        assert!(!root.join("Active").join("gen-2000-5-2").exists());
+        assert_eq!(backup.scheme_source, original_snapshot.scheme_source);
+        assert_eq!(backup.default_scheme, original_snapshot.default_scheme);
+        assert_eq!(backup.slots, original_snapshot.slots);
+
+        // Once refresh works again, switching themes succeeds normally.
+        reg.fail_refresh = false;
+        let second = apply_theme(
+            &black_theme(),
+            CursorScale::new_clamped(0.5),
+            &root,
+            &mut reg,
+            ApplyOptions { now_ms: 3000, pid: 5, seq: 3 },
+        )
+        .unwrap();
+        let backup = load_backup(&root).unwrap().unwrap();
+        assert!(backup.active);
+        assert_eq!(backup.active_theme_id, "black");
+        assert_eq!(backup.active_scale, 0.5);
+        assert_eq!(
+            backup.active_gen_dir,
+            second.gen_dir.to_string_lossy().to_string()
+        );
+        assert!(!first.gen_dir.exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn restore_refresh_failure_restores_active_registry_state_for_retry() {
+        let root = temp_root("restore-refresh-fail-consistent");
+        let mut reg = seeded_registry();
+        let original_default = reg.query_string(CURSORS_SUBKEY, DEFAULT_VALUE_NAME).unwrap();
+        let applied = apply_theme(
+            &orange_theme(),
+            CursorScale::new_clamped(0.75),
+            &root,
+            &mut reg,
+            ApplyOptions { now_ms: 4000, pid: 9, seq: 1 },
+        )
+        .unwrap();
+        reg.fail_refresh = true;
+
+        assert!(restore_theme(&root, &mut reg).is_err());
+        // Apply refresh + failed restore refresh + rollback refresh.
+        assert_eq!(reg.refresh_count, 3);
+        let backup = load_backup(&root).unwrap().unwrap();
+        assert!(backup.active);
+        assert_eq!(backup.active_gen_dir, applied.gen_dir.to_string_lossy().to_string());
+        // Registry still matches the active paw generation, not the system
+        // snapshot that the failed restore had written before refreshing.
+        assert_eq!(reg.query_dword(CURSORS_SUBKEY, SCHEME_SOURCE_VALUE).unwrap(), Some(0));
+        assert_eq!(
+            reg.query_string(CURSORS_SUBKEY, DEFAULT_VALUE_NAME).unwrap().unwrap().value,
+            "橘猫爪"
+        );
+        for slot in SLOT_DEFS {
+            let stored = reg.query_string(CURSORS_SUBKEY, slot.role).unwrap().unwrap();
+            assert_eq!(stored.kind, RegStringKind::RegSz, "slot {}", slot.role);
+            assert!(stored.value.ends_with(slot.file), "slot {} -> {}", slot.role, stored.value);
+            assert!(Path::new(&stored.value).is_file(), "missing {}", stored.value);
+        }
+        assert!(applied.gen_dir.exists());
+
+        // Retrying restore with a working refresh clears the active flag and
+        // restores the original snapshot.
+        reg.fail_refresh = false;
+        restore_theme(&root, &mut reg).unwrap();
+        assert_eq!(reg.refresh_count, 4);
+        assert!(!load_backup(&root).unwrap().unwrap().active);
+        assert_eq!(
+            reg.query_string(CURSORS_SUBKEY, DEFAULT_VALUE_NAME).unwrap(),
+            original_default
+        );
+        assert!(!applied.gen_dir.exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn restore_partial_snapshot_write_failure_rolls_back_to_active_state() {
+        let root = temp_root("restore-write-fail");
+        let mut reg = seeded_registry();
+        let applied = apply_theme(
+            &orange_theme(),
+            CursorScale::new_clamped(0.75),
+            &root,
+            &mut reg,
+            ApplyOptions { now_ms: 4100, pid: 9, seq: 1 },
+        )
+        .unwrap();
+        assert_eq!(reg.refresh_count, 1);
+
+        // Let the first snapshot write (Scheme Source) succeed and fail the
+        // second ((Default)), leaving the registry half restored.
+        reg.fail_write_at = Some(reg.write_count + 2);
+        let err = restore_theme(&root, &mut reg).unwrap_err();
+        assert!(err.to_string().contains("mock registry write failure"));
+        // No initial refresh happened (the write failed first); the rollback
+        // performs the one best-effort refresh.
+        assert_eq!(reg.refresh_count, 2);
+
+        let backup = load_backup(&root).unwrap().unwrap();
+        assert!(backup.active);
+        assert_eq!(backup.active_gen_dir, applied.gen_dir.to_string_lossy().to_string());
+        assert_eq!(reg.query_dword(CURSORS_SUBKEY, SCHEME_SOURCE_VALUE).unwrap(), Some(0));
+        assert_eq!(
+            reg.query_string(CURSORS_SUBKEY, DEFAULT_VALUE_NAME).unwrap().unwrap().value,
+            "橘猫爪"
+        );
+        for slot in SLOT_DEFS {
+            let stored = reg.query_string(CURSORS_SUBKEY, slot.role).unwrap().unwrap();
+            assert_eq!(stored.kind, RegStringKind::RegSz, "slot {}", slot.role);
+            assert!(stored.value.ends_with(slot.file), "slot {} -> {}", slot.role, stored.value);
+            assert!(Path::new(&stored.value).is_file(), "missing {}", stored.value);
+        }
+        assert!(applied.gen_dir.exists());
+
+        // A later retry succeeds normally.
+        reg.fail_write_at = None;
+        restore_theme(&root, &mut reg).unwrap();
+        assert_eq!(reg.refresh_count, 3);
+        assert!(!load_backup(&root).unwrap().unwrap().active);
+        assert!(!applied.gen_dir.exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rollback_failure_is_included_in_returned_error() {
+        let root = temp_root("rollback-fail");
+        let mut reg = seeded_registry();
+        reg.fail_refresh = true;
+        // Apply performs 17 slot writes + Scheme Source + (Default) = 19
+        // writes; fail the first rollback write right after the refresh fails.
+        reg.fail_write_at = Some(reg.write_count + 20);
+        let err = apply_theme(
+            &orange_theme(),
+            CursorScale::default(),
+            &root,
+            &mut reg,
+            ApplyOptions { now_ms: 500, pid: 5, seq: 1 },
+        )
+        .unwrap_err();
+        let message = err.to_string();
+        assert!(message.contains("mock refresh failure"), "{message}");
+        assert!(message.contains("回滚也失败"), "{message}");
+        assert!(message.contains("mock registry write failure"), "{message}");
+        assert_eq!(reg.refresh_count, 2);
         let _ = fs::remove_dir_all(root);
     }
 

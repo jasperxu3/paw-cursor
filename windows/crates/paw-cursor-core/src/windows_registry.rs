@@ -11,7 +11,8 @@ use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_DWORD, REG_EXPAND_SZ, REG_SZ,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    SystemParametersInfoW, SPI_SETCURSORS, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE,
+    SendMessageTimeoutW, SystemParametersInfoW, HWND_BROADCAST, SMTO_ABORTIFHUNG,
+    SMTO_NOTIMEOUTIFNOTHUNG, SPI_SETCURSORS, SPIF_UPDATEINIFILE, WM_SETTINGCHANGE,
 };
 
 fn wide(value: &str) -> Vec<u16> {
@@ -293,16 +294,31 @@ impl CursorRegistry for WindowsCursorRegistry {
                 SPI_SETCURSORS,
                 0,
                 null_mut(),
-                SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
+                SPIF_UPDATEINIFILE,
             )
         };
         if ok == 0 {
             let err = unsafe { GetLastError() };
-            Err(CoreError::new(format!(
+            return Err(CoreError::new(format!(
                 "SystemParametersInfoW(SPI_SETCURSORS) failed with Windows error {err}"
-            )))
-        } else {
-            Ok(())
+            )));
         }
+        // Best-effort broadcast: `SPIF_SENDCHANGE` inside SystemParametersInfoW
+        // makes the whole call fail when a top-level window is hung or when
+        // running on an isolated desktop, even though the cursor reload itself
+        // succeeded. Broadcast separately and ignore failures.
+        let mut result: usize = 0;
+        unsafe {
+            SendMessageTimeoutW(
+                HWND_BROADCAST,
+                WM_SETTINGCHANGE,
+                SPI_SETCURSORS as usize,
+                0,
+                SMTO_ABORTIFHUNG | SMTO_NOTIMEOUTIFNOTHUNG,
+                1000,
+                &mut result,
+            );
+        }
+        Ok(())
     }
 }

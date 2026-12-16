@@ -4,8 +4,8 @@ use super::gdi::{Align, Painter};
 use super::{App, APP_ICON_48};
 use crate::palette::{rgba, Palette};
 use crate::ui::{
-    error_banner_layout, footer_layout, format_popper, header_layout, main_layout, settings_layout,
-    slider_x_for_pt, Rect, UpdateUi, View,
+    error_banner_layout, footer_layout_for, format_popper, header_layout, main_layout,
+    settings_layout_for, slider_x_for_pt, update_button_label, Rect, UpdateUi, View,
 };
 use paw_cursor_core::{theme_display_name, tr, Language};
 use windows_sys::Win32::Graphics::Gdi::HDC;
@@ -447,7 +447,7 @@ mod tests {
 }
 
 fn draw_footer(app: &App, p: &Painter, pal: &Palette, lang: Language, font: &str) {
-    let f = footer_layout(app.ui.update_icon_visible());
+    let f = footer_layout_for(app.ui.update_icon_visible(), app.footer_settings_w);
     p.fill_rect(f.rect.x, f.rect.y, f.rect.w, f.rect.h, pal.footer);
     p.line(f.rect.x, f.rect.y + 0.5, f.rect.right(), f.rect.y + 0.5, pal.border, 1.0);
 
@@ -520,7 +520,7 @@ fn draw_footer(app: &App, p: &Painter, pal: &Palette, lang: Language, font: &str
 }
 
 fn draw_settings(app: &App, p: &Painter, pal: &Palette, lang: Language, font: &str, d_font: &str) {
-    let l = settings_layout(app.ui.settings_scroll);
+    let l = settings_layout_for(app.ui.settings_scroll, app.check_update_w);
     p.set_clip_rect(0.0, 56.0, 330.0, crate::ui::BODY_HEIGHT);
 
     let group_label = |key: &str, card_top: f32| {
@@ -604,17 +604,12 @@ fn draw_settings(app: &App, p: &Painter, pal: &Palette, lang: Language, font: &s
         app.config.update_channel == paw_cursor_core::UpdateChannel::Stable,
     );
 
-    let (u_name, u_desc, u_btn, btn_disabled) = match &app.ui.update {
+    let (u_name, u_desc, btn_disabled) = match &app.ui.update {
         UpdateUi::Idle | UpdateUi::UpToDate => {
             let name = if app.ui.update == UpdateUi::UpToDate {
                 tr(lang, "update.uptodate.name")
             } else {
                 tr(lang, "update.check.name")
-            };
-            let btn = if app.ui.update == UpdateUi::UpToDate {
-                tr(lang, "update.uptodate.btn")
-            } else {
-                tr(lang, "update.check.btn")
             };
             let channel_name = match app.config.update_channel {
                 paw_cursor_core::UpdateChannel::Stable => tr(lang, "channel.stable"),
@@ -626,12 +621,11 @@ fn draw_settings(app: &App, p: &Painter, pal: &Palette, lang: Language, font: &s
                 crate::APP_VERSION,
                 channel_name
             );
-            (name.to_string(), desc, btn.to_string(), false)
+            (name.to_string(), desc, false)
         }
         UpdateUi::Checking => (
             tr(lang, "update.checking.name").to_string(),
             tr(lang, "update.checking.desc").to_string(),
-            tr(lang, "update.checking.btn").to_string(),
             true,
         ),
         UpdateUi::Available { version, .. } => (
@@ -642,19 +636,19 @@ fn draw_settings(app: &App, p: &Painter, pal: &Palette, lang: Language, font: &s
                 crate::APP_VERSION,
                 version
             ),
-            tr(lang, "update.found.btn").to_string(),
             false,
         ),
         UpdateUi::Failed => (
             tr(lang, "update.failed.name").to_string(),
             tr(lang, "update.failed.desc").to_string(),
-            tr(lang, "update.failed.btn").to_string(),
             false,
         ),
     };
+    let u_btn = update_button_label(lang, &app.ui.update).to_string();
     let update_row_y = l.update_card.y + 52.0;
-    p.text(&u_name, l.update_card.x + 12.0, update_row_y + 11.0, l.update_card.w - 110.0, 16.0, 11.5, pal.text, true, Align::Left, d_font);
-    p.text(&u_desc, l.update_card.x + 12.0, update_row_y + 29.0, l.update_card.w - 110.0, 14.0, 9.8, pal.text2, false, Align::Left, font);
+    let update_text_w = (l.update_card.w - 28.0 - l.check_update.w).max(0.0);
+    p.text(&u_name, l.update_card.x + 12.0, update_row_y + 11.0, update_text_w, 16.0, 11.5, pal.text, true, Align::Left, d_font);
+    p.text(&u_desc, l.update_card.x + 12.0, update_row_y + 29.0, update_text_w, 14.0, 9.8, pal.text2, false, Align::Left, font);
     let cu = l.check_update;
     let (btn_bg, btn_fg) = if btn_disabled {
         (pal.soft, pal.text3)
