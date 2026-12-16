@@ -68,9 +68,10 @@ pub trait CursorRegistry {
     /// immediately destroys the handle; MockRegistry can simulate failures.
     fn preflight_cursor_files(&mut self, files: &[PathBuf]) -> Result<()>;
 
-    /// Try `SystemParametersInfoW(SPI_SETCURSORS, ...)` only. `Ok(true)` means
-    /// the API reported success; `Ok(false)` means it returned FALSE and the
-    /// caller must run the per-slot `SetSystemCursor` fallback.
+    /// Try `SystemParametersInfoW(SPI_SETCURSORS, 0, NULL, 0)` (`fWinIni=0`)
+    /// only. `Ok(true)` means the API reported success; `Ok(false)` means it
+    /// returned FALSE and the caller must run the per-slot `SetSystemCursor`
+    /// fallback.
     fn spi_set_cursors(&mut self) -> Result<bool>;
 
     /// Install one system cursor slot from a file (fallback path).
@@ -89,13 +90,12 @@ pub trait CursorRegistry {
         log_fallback_skip(root, slot, reason);
     }
 
-    /// Refresh system cursors. First tries SPI_SETCURSORS; when it returns
-    /// FALSE (including the fWinIni=0 retry inside `spi_set_cursors`), falls
-    /// back to loading and installing every slot that has a cursor file to
-    /// load. Slots whose restored value is empty and which have no Windows
-    /// default file (IBeam/crosshair) or whose default file is missing are
-    /// skipped with a warning instead of failing. Returning Err keeps the
-    /// active backup flag set so restore can be retried safely.
+    /// Refresh system cursors. First tries SPI_SETCURSORS with fWinIni=0; when
+    /// it returns FALSE, falls back to loading and installing every slot that
+    /// has a cursor file to load. Slots whose restored value is empty and
+    /// which have no Windows default file (IBeam/crosshair) or whose default
+    /// file is missing are skipped with a warning instead of failing. Returning
+    /// Err keeps the active backup flag set so restore can be retried safely.
     fn refresh_cursors(&mut self, root: &Path) -> Result<()> {
         if self.spi_set_cursors()? {
             return Ok(());
@@ -207,8 +207,6 @@ pub struct MockRegistry {
     pub fail_refresh: bool,
     /// Simulate SPI_SETCURSORS returning FALSE so the fallback path runs.
     pub spi_fails: bool,
-    /// When `spi_fails` is true, simulate the fWinIni=0 retry succeeding.
-    pub spi_second_succeeds: bool,
     /// Simulate one fallback slot failure: (slot role, Win32 error code).
     pub fallback_fail_slot: Option<(String, u32)>,
     pub fallback_install_count: usize,
@@ -359,7 +357,7 @@ impl CursorRegistry for MockRegistry {
         if self.fail_refresh {
             Err("mock refresh failure".into())
         } else if self.spi_fails {
-            Ok(self.spi_second_succeeds)
+            Ok(false)
         } else {
             Ok(true)
         }
@@ -2115,11 +2113,10 @@ mod tests {
     }
 
     #[test]
-    fn second_spi_retry_success_does_not_run_fallback() {
-        let root = temp_root("spi-retry-ok");
+    fn single_spi_success_does_not_run_fallback() {
+        let root = temp_root("spi-once-ok");
         let mut reg = seeded_registry();
-        reg.spi_fails = true;
-        reg.spi_second_succeeds = true;
+        reg.spi_fails = false;
 
         let outcome = apply_theme(
             &orange_theme(),
@@ -2133,6 +2130,8 @@ mod tests {
         assert_eq!(reg.refresh_count, 1);
         assert_eq!(reg.fallback_install_count, 0);
         assert!(reg.installed_cursors.is_empty());
+        let log = fs::read_to_string(diagnostics::log_path(&root)).unwrap();
+        assert!(!log.contains("step=spi_set_cursors"), "{log}");
         let backup = load_backup(&root).unwrap().unwrap();
         assert!(backup.active);
         assert_eq!(backup.active_theme_id, "orange");

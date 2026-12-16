@@ -52,8 +52,6 @@ function Get-SpiInfo {
         called        = $false
         failed        = $false
         error_code    = ''
-        retry_ok      = $false
-        retry_error   = ''
         fallback_ran  = $false
         evidence      = @()
         matched_lines = @()
@@ -61,7 +59,6 @@ function Get-SpiInfo {
     $evidence = @()
     $matched = @()
     $sawFailure = $false
-    $sawRetryOk = $false
     foreach ($line in @($Lines)) {
         if ($null -eq $line) {
             continue
@@ -70,18 +67,7 @@ function Get-SpiInfo {
         if ($text -match 'op=refresh ' -or $text -match 'step=spi_set_cursors' -or $text -match 'step=fallback') {
             $matched += $text
         }
-        if ($text -match 'step=spi_set_cursors_retry\b') {
-            $info.called = $true
-            if ($text -match 'status=ok') {
-                $info.retry_ok = $true
-                $sawRetryOk = $true
-            } else {
-                $m = [regex]::Match($text, 'last_error=(\d+)')
-                if ($m.Success) {
-                    $info.retry_error = $m.Groups[1].Value
-                }
-            }
-        } elseif ($text -match 'step=spi_set_cursors\b') {
+        if ($text -match 'step=spi_set_cursors\b') {
             $info.called = $true
             if ($text -match 'phase=error') {
                 $info.failed = $true
@@ -97,10 +83,10 @@ function Get-SpiInfo {
             $info.fallback_ran = $true
         }
     }
-    if ($sawFailure -and -not $sawRetryOk) {
+    if ($sawFailure) {
         $info.fallback_ran = $true
         if ($evidence.Count -eq 0) {
-            $evidence += 'SPI_SETCURSORS failed and the fWinIni=0 retry did not return TRUE; code enters the SetSystemCursor fallback (successful per-slot fallback installs are not logged)'
+            $evidence += 'SPI_SETCURSORS returned FALSE; code enters the SetSystemCursor fallback (successful per-slot fallback installs are not logged)'
         }
     }
     $info.evidence = $evidence
@@ -114,11 +100,6 @@ function Format-SpiSummary {
         $parts = @('是')
         if (-not [string]::IsNullOrWhiteSpace($Spi.error_code)) {
             $parts += "错误 $($Spi.error_code)"
-        }
-        if ($Spi.retry_ok) {
-            $parts += 'fWinIni=0 重试成功'
-        } elseif (-not [string]::IsNullOrWhiteSpace($Spi.retry_error)) {
-            $parts += "重试失败 错误 $($Spi.retry_error)"
         }
         return ($parts -join '；')
     }
@@ -138,9 +119,6 @@ function Format-FallbackSummary {
     param($Spi, [bool]$OperationOk)
     if ($Spi.fallback_ran) {
         return '是'
-    }
-    if ($Spi.failed -and $Spi.retry_ok) {
-        return '否（重试成功）'
     }
     if ($OperationOk -or $Spi.called) {
         return '否'
@@ -566,15 +544,13 @@ try {
     $lines.Add('')
     $lines.Add(("日志文件：{0}" -f $(if ([string]::IsNullOrWhiteSpace($logPath)) { '（未找到 paw-cursor.log / paw-cursor.log.1）' } else { "``$logPath``（已收集到 artifact 的 logs/ 目录）" })))
     $lines.Add('')
-    $lines.Add('| 阶段 | SPI 是否调用 | SPI 是否失败 | 首次错误码 | fWinIni=0 重试 | 重试错误码 | 是否走后备 |')
-    $lines.Add('|---|---|---|---|---|---|---|')
+    $lines.Add('| 阶段 | SPI 是否调用 | SPI 是否失败 | 错误码 | 是否走后备 |')
+    $lines.Add('|---|---|---|---|---|')
     foreach ($pair in @(@('apply', $applySpi), @('restore', $restoreSpi))) {
         $name = $pair[0]
         $spi = $pair[1]
-        $lines.Add(("| {0} | {1} | {2} | {3} | {4} | {5} | {6} |" -f `
+        $lines.Add(("| {0} | {1} | {2} | {3} | {4} |" -f `
             $name, (Format-MdCell $spi.called), (Format-MdCell $spi.failed), (Format-MdCell $(if ([string]::IsNullOrWhiteSpace($spi.error_code)) { 'n/a' } else { $spi.error_code })), `
-            (Format-MdCell $(if ($spi.retry_ok) { '成功' } elseif (-not [string]::IsNullOrWhiteSpace($spi.retry_error)) { '失败' } else { '未执行/无日志' })), `
-            (Format-MdCell $(if ([string]::IsNullOrWhiteSpace($spi.retry_error)) { 'n/a' } else { $spi.retry_error })), `
             (Format-MdCell $spi.fallback_ran)))
     }
     $lines.Add('')

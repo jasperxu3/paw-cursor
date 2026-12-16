@@ -16,7 +16,7 @@ use windows_sys::Win32::System::Registry::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DestroyCursor, LoadImageW, SendMessageTimeoutW, SetSystemCursor, SystemParametersInfoW,
     HCURSOR, HWND_BROADCAST, IMAGE_CURSOR, LR_DEFAULTSIZE, LR_LOADFROMFILE, SMTO_ABORTIFHUNG,
-    SMTO_NOTIMEOUTIFNOTHUNG, SPI_SETCURSORS, SPIF_UPDATEINIFILE, WM_SETTINGCHANGE,
+    SMTO_NOTIMEOUTIFNOTHUNG, SPI_SETCURSORS, WM_SETTINGCHANGE,
 };
 
 fn wide(value: &str) -> Vec<u16> {
@@ -77,26 +77,6 @@ impl WindowsCursorRegistry {
             .clone()
             .unwrap_or_else(diagnostics::default_data_root);
         diagnostics::log_failure(&root, op, step, error, last_error, spi_return, extra);
-    }
-
-    fn log_event(
-        &self,
-        op: &str,
-        phase: &str,
-        step: &str,
-        status: &str,
-        error: &str,
-        last_error: Option<u32>,
-        spi_return: &str,
-        extra: &str,
-    ) {
-        let root = self
-            .log_root
-            .clone()
-            .unwrap_or_else(diagnostics::default_data_root);
-        diagnostics::log_event(
-            &root, op, phase, step, status, error, last_error, spi_return, extra,
-        );
     }
 
     fn log_status_failure(&self, op: &str, step: &str, error: &str, status: u32, extra: &str) {
@@ -523,68 +503,29 @@ impl CursorRegistry for WindowsCursorRegistry {
     }
 
     fn spi_set_cursors(&mut self) -> Result<bool> {
-        let ok = unsafe {
-            SystemParametersInfoW(
-                SPI_SETCURSORS,
-                0,
-                null_mut(),
-                SPIF_UPDATEINIFILE,
-            )
-        };
+        // Always call SPI_SETCURSORS with fWinIni=0. On Windows Server
+        // 2022/2025 (cloud-tested 2026-12), SPIF_UPDATEINIFILE makes
+        // SPI_SETCURSORS return FALSE even though the reload works, and the
+        // cursor registry values were already written by us before this call.
+        let ok = unsafe { SystemParametersInfoW(SPI_SETCURSORS, 0, null_mut(), 0) };
         if ok != 0 {
-            // Best-effort broadcast: `SPIF_SENDCHANGE` inside
-            // SystemParametersInfoW makes the whole call fail when a top-level
-            // window is hung or when running on an isolated desktop, even
-            // though the cursor reload itself succeeded. Broadcast separately
-            // and ignore failures.
+            // Best-effort broadcast: `SPIF_SENDCHANGE` (or broadcasting inside
+            // the SPI call) can fail when a top-level window is hung or when
+            // running on an isolated desktop. Broadcast separately and ignore
+            // failures.
             self.broadcast_setting_change();
             return Ok(true);
         }
         let code = unsafe { GetLastError() };
         let system_message = diagnostics::format_message_w(code);
         let full = format!(
-            "SystemParametersInfoW(SPI_SETCURSORS, 0, NULL, SPIF_UPDATEINIFILE) returned FALSE (Windows error {code}: {system_message})"
+            "SystemParametersInfoW(SPI_SETCURSORS, 0, NULL, 0) returned FALSE (Windows error {code}: {system_message})"
         );
         self.log_failure(
             "refresh",
             "spi_set_cursors",
             &full,
             Some(code),
-            "0",
-            &format!("flags={SPIF_UPDATEINIFILE}"),
-        );
-        // Before running the SetSystemCursor fallback, retry once with
-        // fWinIni=0. If that succeeds it counts as a normal refresh; both
-        // attempts' return values and GetLastError values are logged.
-        let retry_ok = unsafe { SystemParametersInfoW(SPI_SETCURSORS, 0, null_mut(), 0) };
-        let retry_error = unsafe { GetLastError() };
-        if retry_ok != 0 {
-            let retry_message = diagnostics::format_message_w(retry_error);
-            let full = format!(
-                "SystemParametersInfoW(SPI_SETCURSORS, 0, NULL, 0) returned TRUE (GetLastError {retry_error}: {retry_message}); initial call returned FALSE (GetLastError {code})"
-            );
-            self.log_event(
-                "refresh",
-                "info",
-                "spi_set_cursors_retry",
-                "ok",
-                &full,
-                Some(retry_error),
-                "1",
-                "flags=0",
-            );
-            self.broadcast_setting_change();
-            return Ok(true);
-        }
-        let retry_message = diagnostics::format_message_w(retry_error);
-        let full = format!(
-            "SystemParametersInfoW(SPI_SETCURSORS, 0, NULL, 0) returned FALSE (Windows error {retry_error}: {retry_message}); initial call returned FALSE (GetLastError {code})"
-        );
-        self.log_failure(
-            "refresh",
-            "spi_set_cursors_retry",
-            &full,
-            Some(retry_error),
             "0",
             "flags=0",
         );
