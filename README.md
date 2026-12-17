@@ -1,5 +1,5 @@
 <div align="right">
-  <a href="README.zh-CN.md"><img src=".github/readme/switch-to-zh.svg" alt="简体中文" width="112" height="32"></a>
+  <a href="README.en.md"><img src=".github/readme/switch-to-en.svg" alt="English" width="112" height="32"></a>
 </div>
 
 <div align="center">
@@ -8,28 +8,28 @@
 
 # Paw Cursor
 
-Turn your cursor into a little cat paw on macOS or Windows.
+来把你的电脑指针换成小猫爪叭～
 
-<img src="art/orange/arrow@2x.png" height="40" alt="Orange tabby"> <img src="art/black/arrow@2x.png" height="40" alt="Black"> <img src="art/white/arrow@2x.png" height="40" alt="White"> <img src="art/calico/arrow@2x.png" height="40" alt="Calico"> <img src="art/siamese/arrow@2x.png" height="40" alt="Siamese"> <img src="art/tuxedo/arrow@2x.png" height="40" alt="Tuxedo"> <img src="art/silver-tabby/arrow@2x.png" height="40" alt="Silver tabby"> <img src="art/blue-white/arrow@2x.png" height="40" alt="Blue and white">
+<img src="art/orange/arrow@2x.png" height="40" alt="橘猫"> <img src="art/black/arrow@2x.png" height="40" alt="黑猫"> <img src="art/white/arrow@2x.png" height="40" alt="白猫"> <img src="art/calico/arrow@2x.png" height="40" alt="三花"> <img src="art/siamese/arrow@2x.png" height="40" alt="暹罗"> <img src="art/tuxedo/arrow@2x.png" height="40" alt="奶牛"> <img src="art/silver-tabby/arrow@2x.png" height="40" alt="银虎斑"> <img src="art/blue-white/arrow@2x.png" height="40" alt="蓝白">
 
-### [Download for Mac](https://github.com/jasperxu3/paw-cursor/releases/download/v1.4.0/PawCursor-1.4.0-mac.zip) · [Download for Windows](https://github.com/jasperxu3/paw-cursor/releases/download/v1.4.0/PawCursor-1.4.0-windows-x64.zip)
+### [下载 Mac 版](https://github.com/jasperxu3/paw-cursor/releases/download/v1.4.0/PawCursor-1.4.0-mac.zip) · [下载 Windows 版](https://github.com/jasperxu3/paw-cursor/releases/download/v1.4.0/PawCursor-1.4.0-windows-x64.zip)
 
-macOS 14+ (Apple silicon) · Windows 11 x64
+macOS 14+（Apple 芯片） · Windows 11 x64
 
 </div>
 
-## Features
+## 功能
 
-- Use cat paws across your system, from pointing at links and selecting text to dragging files and waiting for an app to load.
-- Pick one of eight coat patterns or use your own paw images.
-- Adjust the cursor size or restore the system cursor in one click.
-- Switch paws from the Mac menu bar or Windows system tray. No administrator privileges required on Windows.
+- 把系统常用指针换成猫爪，支持箭头、链接、文本选择、等待、拖拽、禁止等状态。
+- 内置 8 种花色，也可以换成自己的猫爪图。
+- 自由调节指针大小，一键还原系统指针。
+- 从 Mac 菜单栏或 Windows 系统托盘切换猫爪。Windows 版无需管理员权限。
 
-## First launch
+## 首次运行
 
-- **Mac** — The app isn’t notarized by Apple. If macOS blocks it, go to **System Settings → Privacy & Security** and click **Open Anyway**.
-- **Windows** — If SmartScreen appears, click **More info → Run anyway**.
+- **Mac** — 应用尚未通过 Apple 公证。如果系统阻止打开应用，前往「系统设置 → 隐私与安全性」，点击「仍要打开」。
+- **Windows** — 如果出现 SmartScreen 提示，点击「更多信息 → 仍要运行」。
 
-## License
+## 许可
 
 [GPL-3.0](LICENSE)
