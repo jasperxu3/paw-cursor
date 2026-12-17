@@ -24,7 +24,7 @@ macOS 14+ · Windows 10 / 11 x64
 - 指针大小可调，一键还原系统鼠标
 - 常驻 Mac 菜单栏 / Windows 托盘，Windows 版免管理员权限
 
-> Windows 版暂未做代码签名，首次运行出现 SmartScreen 提示时，点「更多信息 → 仍要运行」。
+> Windows 版首次运行出现 SmartScreen 提示时，点「更多信息 → 仍要运行」。
 
 ## 许可
 
