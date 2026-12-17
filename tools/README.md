@@ -16,6 +16,27 @@ tools/.venv/bin/python -m unittest discover -s tools/tests -v
 
 默认输出根目录是 `build/`，最终结果在 `build/<输入文件夹名>/`（不进 git）。
 
+## 禁用光标的灰色猫爪
+
+规则：**禁用光标的猫爪为灰色、禁止标记保持红色**。猫爪部分按 Rec.709 亮度
+（`Y = 0.2126R + 0.7152G + 0.0722B`）置灰，右下角红色禁止标记（红色、位置、描边）
+保持不变。
+
+```sh
+tools/.venv/bin/python tools/grey_not_allowed.py
+tools/.venv/bin/python tools/grey_not_allowed.py art/orange art/black
+```
+
+不带参数时批量处理 8 套内置皮肤 `art/<皮肤>/not-allowed.svg` 与
+`not-allowed@{1,2,5,10}x.png`；脚本可重复运行（幂等）。SVG 只改猫爪部分，PNG
+只保留禁止标记主标记「填充 ∪ 主描边」里的原像素（圆环
+`3.95 - w_main/2 ≤ r ≤ 6.3 + w_main/2`、斜杠 `r ≤ 3.95 + w_main/2` 且
+`|y'| ≤ 1.05 + w_main/2`，其中 `w_main` 从该套皮肤 SVG 的主标记路径解析，不加
+额外余量）。保留区以外的所有像素，包括隔离描边、两个半圆镂空和边缘抗锯齿像素，
+都和其他猫爪像素一样按亮度转灰，alpha 不变。SVG 里主标记路径
+（`fill="#DE3E37"`）逐字不变，其余 `fill="none"` 隔离描边的 stroke 颜色也按同一
+亮度公式转灰。不要手工重画这些图。
+
 ## 生成内容
 
 `build/<猫爪名>/` 下：
