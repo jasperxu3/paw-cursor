@@ -28,23 +28,11 @@ private func renderIcon(pixels: Int) throws -> CGImage {
     context.scaleBy(x: scale, y: -scale)
     context.clear(CGRect(x: 0, y: 0, width: 64, height: 64))
 
-    // Pure white squircle with a thin neutral border and soft bottom shadow.
+    // Flat pure white squircle (no outer drop shadow or hairline border).
     let squircle = PawArtwork.logoBackgroundPath()
-    context.saveGState()
-    context.setShadow(
-        offset: CGSize(width: 0, height: -1.6),
-        blur: 3.2,
-        color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.16)
-    )
     context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
     context.addPath(squircle)
     context.fillPath()
-    context.restoreGState()
-
-    context.setStrokeColor(CGColor(red: 0, green: 0, blue: 0, alpha: 0.07))
-    context.setLineWidth(1.2)
-    context.addPath(squircle)
-    context.strokePath()
 
     // Flat coloured orange paw, reduced by 20% relative to the full canvas.
     let pawRect = CGRect(x: 64 * 0.10, y: 64 * 0.10, width: 64 * 0.80, height: 64 * 0.80)
