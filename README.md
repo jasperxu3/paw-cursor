@@ -4,7 +4,8 @@
 
 # Paw Cursor
 
-把整台电脑的鼠标指针换成猫爪。支持 macOS 和 Windows，8 种花色，一键还原。
+来吧你的电脑指正换成小猫爪叭～。
+支持macOS 和 Windows，8 种花色小猫。
 
 Turn your system cursor into a cat paw — macOS & Windows.
 
