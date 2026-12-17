@@ -1,0 +1,105 @@
+name: Windows Cloud Smoke
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'smoke/**'
+
+permissions:
+  contents: read
+
+jobs:
+  windows-smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - windows-2022
+          - windows-2025
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Build release CLI and tray app
+        timeout-minutes: 15
+        run: cargo build --manifest-path windows/Cargo.toml --release -p paw-cursor-cli -p paw-cursor-app
+
+      - name: Record environment
+        if: always()
+        run: |
+          & "$env:GITHUB_WORKSPACE\.github\scripts\windows-smoke\Record-Environment.ps1" -OsLabel "${{ matrix.os }}"
+
+      - name: Snapshot before apply
+        if: always()
+        run: |
+          & "$env:GITHUB_WORKSPACE\.github\scripts\windows-smoke\Invoke-Snapshot.ps1" -Label before
+
+      - name: Apply orange theme
+        id: apply
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          & "$env:GITHUB_WORKSPACE\.github\scripts\windows-smoke\Invoke-CliOperation.ps1" -Operation apply
+
+      - name: Snapshot after apply
+        if: always()
+        run: |
+          & "$env:GITHUB_WORKSPACE\.github\scripts\windows-smoke\Invoke-Snapshot.ps1" -Label after-apply
+
+      - name: Check 17 slots and cursor fingerprint change
+        if: always()
+        run: |
+          & "$env:GITHUB_WORKSPACE\.github\scripts\windows-smoke\Test-AfterApply.ps1"
+
+      - name: Capture screenshot (best effort)
+        if: always()
+        timeout-minutes: 3
+        run: |
+          & "$env:GITHUB_WORKSPACE\.github\scripts\windows-smoke\Take-Screenshot.ps1"
+
+      - name: App launch smoke
+        if: always()
+        timeout-minutes: 3
+        run: |
+          & "$env:GITHUB_WORKSPACE\.github\scripts\windows-smoke\Test-AppSmoke.ps1"
+
+      - name: Restore system cursors
+        id: restore
+        if: always()
+        timeout-minutes: 5
+        run: |
+          & "$env:GITHUB_WORKSPACE\.github\scripts\windows-smoke\Invoke-CliOperation.ps1" -Operation restore
+
+      - name: Snapshot after restore
+        if: always()
+        run: |
+          & "$env:GITHUB_WORKSPACE\.github\scripts\windows-smoke\Invoke-Snapshot.ps1" -Label after-restore
+
+      - name: Build report and step summary
+        if: always()
+        run: |
+          & "$env:GITHUB_WORKSPACE\.github\scripts\windows-smoke\Build-Report.ps1" -OsLabel "${{ matrix.os }}"
+
+      - name: Upload smoke artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-smoke-${{ matrix.os }}
+          path: ${{ runner.temp }}/win-smoke
+          if-no-files-found: error
+
+      - name: Enforce smoke result
+        if: always()
+        run: |
+          & "$env:GITHUB_WORKSPACE\.github\scripts\windows-smoke\Assert-JobResult.ps1"

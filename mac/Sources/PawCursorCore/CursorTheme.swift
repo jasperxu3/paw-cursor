@@ -58,12 +58,18 @@ public struct CursorArtwork {
     public let hotSpot: CGPoint
     public let frameCount: Int
     public let frameDuration: Double
+    /// One vertically stacked frame strip per available scale, in ascending
+    /// scale order (`@1x`, `@2x`, `@5x`, `@10x`).
     public let representations: [CGImage]
 }
 
 public struct CursorTheme {
     public static let pointSize = CGSize(width: 32, height: 32)
     private static let scales = [1, 2, 5, 10]
+    /// macOS rejects animated cursors with more than 24 frames.
+    public static let maxFrameCount = 24
+    /// Tallest stacked frame strip, in px, that the WindowServer layer reads back.
+    static let maxStripHeight = 1024 * 24
 
     public let name: String
     public let cursors: [CursorArtwork]
@@ -92,6 +98,9 @@ public struct CursorTheme {
         let frameDuration: Double
     }
 
+    /// Loads and validates a theme. Every existing scale of every cursor is
+    /// decoded and size-checked (including `@10x`), which is what
+    /// `paw-cursor validate` and full checks rely on.
     public init(directory: URL) throws {
         let manifestURL = directory.appendingPathComponent("paw.json")
         let manifest: Manifest
@@ -109,29 +118,38 @@ public struct CursorTheme {
 
         let files = try FileManager.default.contentsOfDirectory(atPath: directory.path)
         name = manifest.name
-        cursors = try manifest.cursors.keys.sorted().map { key in
+        cursors = try manifest.cursors.keys.sorted().compactMap { key -> CursorArtwork? in
             guard let kind = CursorKind(rawValue: key), let settings = manifest.cursors[key] else {
                 throw ThemeError("未知光标状态：\(key)")
             }
             guard (0..<32).contains(settings.hotSpot.x), (0..<32).contains(settings.hotSpot.y) else {
                 throw ThemeError("\(key) 的热点坐标必须在 0～31 之间")
             }
-            guard (1...24).contains(settings.frameCount) else {
-                throw ThemeError("\(key) 的帧数必须在 1～24 之间")
+            guard (1...Self.maxFrameCount).contains(settings.frameCount) else {
+                throw ThemeError("\(key) 的帧数必须在 1～\(Self.maxFrameCount) 之间")
             }
             guard settings.frameDuration.isFinite, settings.frameDuration >= 0,
                   settings.frameCount == 1 || settings.frameDuration > 0 else {
                 throw ThemeError("\(key) 的帧时长必须以秒为单位，动画帧时长必须大于零")
             }
 
-            let representations: [CGImage] = try Self.scales.compactMap { scale in
-                try Self.loadRepresentation(kind, settings: settings, scale: scale, files: files, directory: directory)
+            let scalePaths: [(scale: Int, paths: [String])] = try Self.scales.compactMap { scale in
+                guard let paths = try Self.framePaths(
+                    for: kind, settings: settings, scale: scale, files: files
+                ) else { return nil }
+                return (scale, paths)
             }
-            guard !representations.isEmpty else {
+            guard !scalePaths.isEmpty else {
                 let example = settings.frameCount == 1 ? "\(key)@1x.png" : "\(key)-01@2x.png"
                 throw ThemeError("\(key) 缺少 PNG，例如 \(example)")
             }
-
+            let representations: [CGImage] = try scalePaths.map { scale, paths in
+                try autoreleasepool {
+                    try Self.loadRepresentation(
+                        kind: kind, pixels: 32 * scale, paths: paths, directory: directory
+                    )
+                }
+            }
             return CursorArtwork(
                 kind: kind,
                 hotSpot: CGPoint(x: settings.hotSpot.x, y: settings.hotSpot.y),
@@ -142,13 +160,14 @@ public struct CursorTheme {
         }
     }
 
-    private static func loadRepresentation(
-        _ kind: CursorKind,
+    /// Validates one scale's file layout without decoding any pixels, returning
+    /// the ordered frame paths when that scale exists for the artwork.
+    private static func framePaths(
+        for kind: CursorKind,
         settings: CursorSettings,
         scale: Int,
-        files: [String],
-        directory: URL
-    ) throws -> CGImage? {
+        files: [String]
+    ) throws -> [String]? {
         let name = kind.rawValue
         let suffix = "@\(scale)x.png"
         let still = name + suffix
@@ -178,23 +197,45 @@ public struct CursorTheme {
                 throw ThemeError("\(name) 的帧数与 paw.json 不符，多出 \(extra)")
             }
         }
+        return paths
+    }
 
-        let pixels = 32 * scale
+    private static func loadRepresentation(
+        kind: CursorKind,
+        pixels: Int,
+        paths: [String],
+        directory: URL
+    ) throws -> CGImage {
+        let name = kind.rawValue
+        let height = pixels * paths.count
+        guard height <= Self.maxStripHeight else {
+            throw ThemeError(
+                "\(name) 的图条高度 \(height) 超过 \(Self.maxStripHeight) px"
+            )
+        }
         let images = try paths.map { path in
             try loadPNG(directory.appendingPathComponent(path), pixels: pixels)
         }
-        if images.count == 1 { return images[0] }
-
-        let height = pixels * images.count
+        if images.count == 1 {
+            return images[0]
+        }
+        let stripHeight = pixels * images.count
         guard let strip = CGContext(
-            data: nil, width: pixels, height: height, bitsPerComponent: 8,
+            data: nil, width: pixels, height: stripHeight, bitsPerComponent: 8,
             bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else {
             throw ThemeError("无法合成 \(name) 的动画帧")
         }
+        strip.setBlendMode(.copy)
         for (index, image) in images.enumerated() {
-            strip.draw(image, in: CGRect(x: 0, y: height - (index + 1) * pixels, width: pixels, height: pixels))
+            strip.draw(
+                image,
+                in: CGRect(
+                    x: 0, y: stripHeight - (index + 1) * pixels,
+                    width: pixels, height: pixels
+                )
+            )
         }
         guard let image = strip.makeImage() else {
             throw ThemeError("无法生成 \(name) 的动画图")
