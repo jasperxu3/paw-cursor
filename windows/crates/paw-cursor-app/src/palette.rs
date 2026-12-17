@@ -1,4 +1,4 @@
-//! Soft-clay light / warm-charcoal dark palette (ui-redesign-v1 §3 + variant-a).
+//! Soft-clay light / warm-charcoal dark palette.
 
 use paw_cursor_core::AppearanceMode;
 

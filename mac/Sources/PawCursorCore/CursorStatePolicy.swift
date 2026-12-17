@@ -61,8 +61,8 @@ public enum CursorEvent: Equatable, Sendable {
     case launch(savedThemeID: String?, themeAvailable: Bool, desktop: DesktopCursorState)
 }
 
-/// Pure state rules covering every conflict cell in section 5 of
-/// `docs/plans/ui-redesign-v1.md`.
+/// Pure state rules covering every conflict cell in the state / preference
+/// matrix.
 public enum CursorStatePolicy {
     public static func transition(_ state: CursorState, event: CursorEvent) -> CursorTransition {
         switch event {

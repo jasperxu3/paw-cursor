@@ -1,4 +1,4 @@
-//! Pure eight-cell state / preference rules from `ui-redesign-v1` §5.
+//! Pure eight-cell state / preference rules.
 //!
 //! These functions model the cross-platform decisions without touching the
 //! registry, disk or Win32 so they can be unit-tested on any host.

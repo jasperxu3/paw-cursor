@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build Mac .cape and Windows .cur/.ani cursor assets from an art/<name>/ folder.
 
-Input layout is documented in docs/plans/v1.md section 2:
+Input layout is documented in the 「猫爪文件格式」 section of tools/README.md:
   paw.json + <state>@1x.png/@2x/@5x/@10x (or <state>-01@... for animation).
 
 The output directory (<out>/<input-folder-name>/) contains:

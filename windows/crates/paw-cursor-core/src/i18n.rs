@@ -1,7 +1,7 @@
 use crate::config::Language;
 use crate::theme::BUILTIN_ORDER;
 
-/// Chinese / English display names for the eight built-in paws (`ui-redesign-v1` §6).
+/// Chinese / English display names for the eight built-in paws.
 pub const BUILTIN_NAMES: [(&str, &str, &str); 8] = [
     ("orange", "橘猫爪", "Orange Tabby"),
     ("black", "黑猫爪", "Black Cat"),
