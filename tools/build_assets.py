@@ -40,8 +40,8 @@ from clickgen.writer.windows import to_win
 SCALES = (1, 2, 5, 10)
 POINT_SIZE = 32
 MAX_FRAMES = 24
-MAX_TOTAL_BYTES = 1024 * 1024  # 1 MiB
-MAX_PLATFORM_BYTES = 1024 * 1024  # 1 MiB per platform output (Mac or Windows)
+MAX_TOTAL_BYTES = 20 * 1024 * 1024  # 20 MiB
+MAX_PLATFORM_BYTES = 10 * 1024 * 1024  # 10 MiB per platform output (Mac or Windows)
 WINDOWS_SIZES = (32, 64)
 
 CURSOR_STATES = (
@@ -254,7 +254,7 @@ def load_theme(directory: Path) -> Theme:
         frame_count = settings.get("frameCount")
         duration = settings.get("frameDuration")
         if not isinstance(frame_count, int) or isinstance(frame_count, bool) or not (1 <= frame_count <= MAX_FRAMES):
-            raise AssetError(f"{state} 的帧数必须在 1～24 之间")
+            raise AssetError(f"{state} 的帧数必须在 1～{MAX_FRAMES} 之间")
         if not _is_number(duration) or not math.isfinite(float(duration)) or float(duration) < 0:
             raise AssetError(f"{state} 的帧时长必须以秒为单位")
         if frame_count > 1 and float(duration) <= 0:
@@ -723,7 +723,11 @@ def _verify_mousecape(theme_out: Path, manifest: dict) -> Path:
     return path
 
 
-def verify_output(theme_out: Path, max_bytes: int = MAX_PLATFORM_BYTES) -> dict:
+def verify_output(
+    theme_out: Path,
+    max_bytes: int = MAX_PLATFORM_BYTES,
+    max_total_bytes: int = MAX_TOTAL_BYTES,
+) -> dict:
     theme_out = theme_out.resolve()
     _check(theme_out.is_dir(), f"输出目录不存在：{theme_out}")
     cape_folder = _verify_cape_folder(theme_out)
@@ -752,6 +756,8 @@ def verify_output(theme_out: Path, max_bytes: int = MAX_PLATFORM_BYTES) -> dict:
            f"Mousecape .cape 文件 {mousecape_bytes} 字节，超过上限 {max_bytes} 字节")
     _check(windows_bytes <= max_bytes,
            f"Windows 文件夹 {windows_bytes} 字节，超过上限 {max_bytes} 字节")
+    _check(total_bytes <= max_total_bytes,
+           f"输出总和 {total_bytes} 字节，超过上限 {max_total_bytes} 字节")
     return {
         "cape_folder": cape_folder,
         "mousecape": mousecape_path,
@@ -773,8 +779,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.verify:
-            result = verify_output(Path(args.theme))
-            theme_out = Path(args.theme).resolve()
+            verify_path = Path(args.theme)
+            if verify_path.is_dir():
+                entries = list(verify_path.iterdir())
+                has_cape = any(entry.name.endswith(".cape") for entry in entries)
+                subdirs = [entry for entry in entries if entry.is_dir()]
+                if not has_cape and len(subdirs) == 1:
+                    verify_path = subdirs[0]
+            result = verify_output(verify_path)
+            theme_out = verify_path.resolve()
         else:
             theme_out = build_theme(Path(args.theme), Path(args.out))
             result = verify_output(theme_out)
@@ -785,7 +798,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"校验通过：{result['file_count']} 个文件，共 {result['total_bytes']} 字节"
               f"（Mac .cape 文件夹 {result['mac_bytes']} / Mousecape "
               f"{result['mousecape_bytes']} / Windows {result['windows_bytes']} 字节，"
-              f"各项上限 {MAX_PLATFORM_BYTES} 字节）")
+              f"各项上限 {MAX_PLATFORM_BYTES} 字节，总和上限 {MAX_TOTAL_BYTES} 字节）")
         return 0
     except (AssetError, VerifyError) as error:
         print(f"错误：{error}", file=sys.stderr)

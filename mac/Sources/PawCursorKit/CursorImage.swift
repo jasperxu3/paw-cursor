@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import ImageIO
+import PawCursorCore
 import UniformTypeIdentifiers
 
 struct CursorImage {
@@ -155,5 +156,77 @@ struct CursorImage {
         self.frames = frames
         self.duration = duration
         self.images = images
+    }
+
+    /// Evenly spaced source frame indices from `oldFrames` down to
+    /// `targetFrames`, always keeping the first and last frame.
+    static func evenlySelectedFrameIndices(oldFrames: Int, targetFrames: Int) -> [Int] {
+        guard oldFrames > 0, targetFrames > 0 else { return [] }
+        guard targetFrames > 1 else { return [0] }
+        guard oldFrames > 1 else { return Array(repeating: 0, count: targetFrames) }
+        return (0..<targetFrames).map { index in
+            Int((Double(index) * Double(oldFrames - 1) / Double(targetFrames - 1)).rounded())
+        }
+    }
+
+    /// macOS rejects animated cursors with more than 24 frames. System
+    /// backups captured on newer macOS versions (for example the 30-frame
+    /// `com.apple.coregraphics.Wait` on macOS 27) must be evenly resampled to
+    /// a registrable strip: pick evenly spaced frames from every scale's
+    /// vertical strip at original pixel resolution (no resampling blur) and
+    /// stretch the per-frame duration proportionally so the full loop keeps
+    /// the same total duration and speed.
+    func adaptedForRegistration(maxFrames: Int) throws -> CursorImage {
+        guard frames > maxFrames else { return self }
+        let targetFrames = maxFrames
+        guard targetFrames > 0, frames > 0, !images.isEmpty else {
+            throw WindowServerError("光标备份无法抽帧到 \(targetFrames) 帧")
+        }
+        let indices = Self.evenlySelectedFrameIndices(oldFrames: frames, targetFrames: targetFrames)
+        let adaptedImages: [CGImage] = try images.map { image in
+            guard image.height % frames == 0 else {
+                throw WindowServerError("光标备份图条高度 \(image.height) 不能被 \(frames) 帧整除")
+            }
+            let frameHeight = image.height / frames
+            let stripHeight = frameHeight * targetFrames
+            guard image.width <= 1024, stripHeight <= 1024 * 24,
+                  let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let strip = CGContext(
+                      data: nil, width: image.width, height: stripHeight,
+                      bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else {
+                throw WindowServerError("无法抽帧重拼光标备份图条")
+            }
+            strip.setBlendMode(.copy)
+            for (outputIndex, sourceIndex) in indices.enumerated() {
+                let rect = CGRect(
+                    x: 0, y: sourceIndex * frameHeight,
+                    width: image.width, height: frameHeight
+                )
+                guard let frame = image.cropping(to: rect) else {
+                    throw WindowServerError("无法裁切光标备份第 \(sourceIndex + 1) 帧")
+                }
+                strip.draw(
+                    frame,
+                    in: CGRect(
+                        x: 0, y: stripHeight - (outputIndex + 1) * frameHeight,
+                        width: image.width, height: frameHeight
+                    )
+                )
+            }
+            guard let adapted = strip.makeImage() else {
+                throw WindowServerError("无法生成抽帧后的光标备份图条")
+            }
+            return adapted
+        }
+        let adaptedDuration = duration * CGFloat(frames) / CGFloat(targetFrames)
+        return CursorImage(
+            size: size,
+            hotSpot: hotSpot,
+            frames: targetFrames,
+            duration: adaptedDuration,
+            images: adaptedImages
+        )
     }
 }

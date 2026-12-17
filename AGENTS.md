@@ -6,7 +6,7 @@
 
 - **Mac**：macOS 14+，Swift 6，SwiftPM（不用 Xcode 工程）。菜单栏小应用 + 命令行。替换系统鼠标走私有接口（[决定 0001](docs/decisions/0001-private-cursor-api.md)）。
 - **出图**：Python 3 脚本，一套图同时出 Mac 的 `.cape` 和 Windows 的 `.cur`/`.ani`（Windows 文件可用 clickgen，MIT）。
-- **Windows**：第三阶段再定。
+- **Windows**：Windows 10/11（x64），Rust 原生 Win32（Cargo workspace 放 `windows/`，[决定 0002](docs/decisions/0002-windows-rust-native.md)）。免提权读写 `HKCU\Control Panel\Cursors` + `SPI_SETCURSORS`，单 `.exe` 绿色版（zip ≤ 3 MB）。方案见 `docs/plans/windows-v1.md`。
 
 ## 目录
 
@@ -14,8 +14,9 @@
 |---|---|
 | `mac/` | Mac 应用和命令行（SwiftPM 包） |
 | `tools/` | 出图脚本 |
-| `art/<猫爪名>/` | 每套猫爪的定稿源图、热点表和导出结果 |
-| `windows/` | Windows 版（第三阶段） |
+| `art/<猫爪名>/` | 每套猫爪的定稿源图（SVG/PNG）和热点表 `paw.json`；导出结果在 `build/<猫爪名>/`（由出图命令生成） |
+| `windows/` | Windows 版（Rust Cargo workspace，核心库 + CLI + 托盘小应用） |
+| `.github/` | CI 工作流（Windows 构建、云端换肤冒烟）与冒烟脚本 |
 | `docs/plans/`、`docs/decisions/` | 方案、已拍板的技术决定 |
 
 还没建的目录，第一个用到它的任务再建。任务书、总结、审查结论放 `.run/<任务>/`，生图候选、对比图、参考图放 `.run/assets/`；`.run/` 不进 git。
@@ -33,7 +34,25 @@
 - 校验已有出图结果：`tools/.venv/bin/python tools/build_assets.py --verify build/orange`
 - 出图脚本单测：`tools/.venv/bin/python -m unittest discover -s tools/tests -v`
 
+### Windows（Rust，macOS 本机也可跑单测与 Windows 目标交叉检查）
+
+```bash
+export PATH="$HOME/.cargo/bin:$PATH"
+export CARGO_TARGET_DIR="$PWD/.run/windows-core-cli/target"
+
+# 核心库全量单测（跨平台）
+cargo test --manifest-path windows/Cargo.toml -p paw-cursor-core
+# 全 workspace 单测（核心库 + CLI + 托盘应用）
+cargo test --manifest-path windows/Cargo.toml --workspace
+# Windows 目标静态检查（验证 Win32 代码与 windows-sys features）
+cargo check --manifest-path windows/Cargo.toml --workspace --all-targets --target x86_64-pc-windows-msvc
+# CLI 冒烟
+cargo run --manifest-path windows/Cargo.toml -p paw-cursor-cli -- validate art/orange
+cargo run --manifest-path windows/Cargo.toml -p paw-cursor-cli -- export orange --scale 0.75 --out .run/windows-core-cli/out-orange
+```
+
 命令行用法和真实桌面验收见 [Mac 打样说明](mac/README.md)。
+Windows 命令行用法、CI 与 Windows 10/11 真机验收清单见 [Windows 说明](windows/README.md)。
 出图格式、输出目录和校验项见 [出图脚本说明](tools/README.md)。
 
 **真实桌面**：替换系统鼠标会改变设计师正在用的整台电脑。执行方只在任务书允许时运行「换上」，运行后必须立刻「还原」；单元测试不能调用真的注册接口。
@@ -57,6 +76,8 @@
 | 文档 | 管什么 |
 |---|---|
 | `docs/plans/v1.md` | 第一版范围、阶段和取舍 |
+| `docs/plans/windows-v1.md` | Windows 版方案（Rust 原生 Win32、双切片交付） |
+| `docs/plans/ui-redesign-v1.md` | Mac/Windows 共用 UI、状态栏猫爪图标与交互逻辑定稿规范 |
 | `docs/decisions/` | 已拍板的技术决定，一个决定一个文件 |
 
 同一类规则只写在一份文档里，其他地方只放链接。改了代码导致文档过期，要同一次一起改。

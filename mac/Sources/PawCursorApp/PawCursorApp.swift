@@ -1,6 +1,5 @@
 import AppKit
 import Foundation
-import ImageIO
 import PawCursorCore
 import PawCursorKit
 import ServiceManagement
@@ -17,281 +16,6 @@ struct PawCursorAppMain {
         withExtendedLifetime(delegate) {
             application.run()
         }
-    }
-}
-
-@MainActor
-final class PopoverModel: ObservableObject {
-    struct ThemeItem: Identifiable {
-        let id: String
-        let name: String
-        let image: NSImage?
-    }
-
-    @Published var items: [ThemeItem] = []
-    @Published var activeEntryID: String?
-    @Published var activeName: String?
-    @Published var cursorScale: Double = CursorScale.defaultScale
-    @Published var keepCursorOnQuit = true
-    @Published var startupEnabled = false
-    @Published var canRestore = false
-    @Published var errorMessage: String?
-
-    var onSelectTheme: ((String) -> Void)?
-    var onScaleChange: ((Double) -> Void)?
-    var onRestore: (() -> Void)?
-    var onStartupChange: ((Bool) -> Void)?
-    var onKeepChange: ((Bool) -> Void)?
-    var onQuit: (() -> Void)?
-
-    func selectTheme(_ id: String) {
-        onSelectTheme?(id)
-    }
-
-    func updateScale(_ value: Double) {
-        let quantized = CursorScale.quantized(value)
-        cursorScale = quantized
-        onScaleChange?(quantized)
-    }
-
-    func requestRestore() {
-        onRestore?()
-    }
-
-    func setStartup(_ enabled: Bool) {
-        onStartupChange?(enabled)
-    }
-
-    func setKeep(_ enabled: Bool) {
-        keepCursorOnQuit = enabled
-        onKeepChange?(enabled)
-    }
-
-    func requestQuit() {
-        onQuit?()
-    }
-
-    func dismissError() {
-        errorMessage = nil
-    }
-}
-
-@MainActor
-struct PopoverView: View {
-    @ObservedObject var model: PopoverModel
-
-    var body: some View {
-        VStack(spacing: 8) {
-            header
-            if let message = model.errorMessage {
-                errorBanner(message)
-            }
-            ScrollView(.vertical, showsIndicators: false) {
-                LazyVGrid(
-                    columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4),
-                    spacing: 8
-                ) {
-                    ForEach(model.items) { item in
-                        themeCard(item)
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 2)
-            }
-            .frame(height: 156)
-            scaleSection
-            Spacer(minLength: 0)
-            Divider()
-            footer
-        }
-        .frame(width: 292, height: 420)
-        .background(Color(nsColor: .windowBackgroundColor))
-    }
-
-    private var header: some View {
-        HStack(alignment: .center, spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("猫爪鼠标")
-                    .font(.system(size: 15, weight: .semibold))
-                Text(statusText)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 0)
-            Button("还原默认") {
-                model.requestRestore()
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .font(.system(size: 11))
-            .disabled(!model.canRestore)
-        }
-        .padding(.horizontal, 14)
-        .padding(.top, 12)
-        .padding(.bottom, 2)
-    }
-
-    private var statusText: String {
-        guard let name = model.activeName else { return "系统默认" }
-        let percent = Int((model.cursorScale * 100).rounded())
-        return "\(name) · \(percent)%"
-    }
-
-    private func errorBanner(_ message: String) -> some View {
-        HStack(alignment: .top, spacing: 6) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 11))
-                .foregroundStyle(.orange)
-            Text(message)
-                .font(.system(size: 11))
-                .lineLimit(3)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            Button {
-                model.dismissError()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(
-            RoundedRectangle(cornerRadius: 8)
-                .fill(Color.orange.opacity(0.14))
-        )
-        .padding(.horizontal, 14)
-    }
-
-    private func themeCard(_ item: PopoverModel.ThemeItem) -> some View {
-        let selected = model.activeEntryID == item.id
-        return Button {
-            model.selectTheme(item.id)
-        } label: {
-            VStack(spacing: 4) {
-                ZStack(alignment: .topTrailing) {
-                    Group {
-                        if let image = item.image {
-                            Image(nsImage: image)
-                                .resizable()
-                                .interpolation(.high)
-                                .aspectRatio(contentMode: .fit)
-                        } else {
-                            Image(systemName: "pawprint.fill")
-                                .resizable()
-                                .aspectRatio(contentMode: .fit)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .frame(width: 38, height: 38)
-                    if selected {
-                        Image(systemName: "checkmark.circle.fill")
-                            .symbolRenderingMode(.palette)
-                            .foregroundStyle(.white, Color.accentColor)
-                            .font(.system(size: 13))
-                            .offset(x: 4, y: -4)
-                    }
-                }
-                Text(item.name)
-                    .font(.system(size: 10))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-            }
-            .padding(.vertical, 6)
-            .padding(.horizontal, 3)
-            .frame(maxWidth: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(Color.primary.opacity(selected ? 0.09 : 0.04))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .stroke(selected ? Color.accentColor : Color.clear, lineWidth: 1.5)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 10))
-        }
-        .buttonStyle(.plain)
-        .help(item.name)
-    }
-
-    private var scaleSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Text("鼠标大小")
-                    .font(.system(size: 11, weight: .medium))
-                Spacer(minLength: 0)
-                Text(scaleText)
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                Button("复位 1.0×") {
-                    model.updateScale(1.0)
-                }
-                .buttonStyle(.plain)
-                .font(.system(size: 10))
-                .foregroundStyle(Color.accentColor)
-                .disabled(abs(model.cursorScale - 1.0) < 0.0001)
-            }
-            Slider(
-                value: Binding(
-                    get: { model.cursorScale },
-                    set: { model.updateScale($0) }
-                ),
-                in: CursorScale.range,
-                step: 1.0 / CursorScale.basePointLength
-            )
-            .controlSize(.small)
-            Text("系统辅助功能指针大小会叠加")
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, 14)
-    }
-
-    private var scaleText: String {
-        let hundredths = (model.cursorScale * 100).rounded()
-        if Int(hundredths) % 10 == 0 {
-            return String(format: "%.1f×", hundredths / 100)
-        }
-        return String(format: "%.2f×", hundredths / 100)
-    }
-
-    private var footer: some View {
-        HStack(alignment: .center, spacing: 8) {
-            VStack(alignment: .leading, spacing: 4) {
-                Toggle(
-                    "开机启动",
-                    isOn: Binding(
-                        get: { model.startupEnabled },
-                        set: { model.setStartup($0) }
-                    )
-                )
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .font(.system(size: 11))
-                Toggle(
-                    "退出时保留猫爪",
-                    isOn: Binding(
-                        get: { model.keepCursorOnQuit },
-                        set: { model.setKeep($0) }
-                    )
-                )
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .font(.system(size: 11))
-            }
-            Spacer(minLength: 0)
-            Button("退出") {
-                model.requestQuit()
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .font(.system(size: 11))
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
     }
 }
 
@@ -315,8 +39,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var server: WindowServer?
     private var keeper: CursorKeeper?
     private var startupController: StartupController?
+    private var isTerminating = false
     private var sliderDebouncer: CursorDebouncer!
     private var eventMerger: CursorEventMerger!
+    private var updateCheckGeneration = 0
 
     override init() {
         let prefs = CursorPreferences()
@@ -344,19 +70,57 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }) { [weak self] event in
             self?.performReapplyEvent(event)
         }
+        model.appearanceMode = prefs.appearanceMode
+        model.language = prefs.language
+        model.updateChannel = prefs.updateChannel
+        model.cursorScale = cursorScale
+        model.keepCursorOnQuit = keepCursorOnQuit
+        model.userPawsPath = displayUserPawsPath
 
         model.onSelectTheme = { [weak self] id in self?.selectTheme(id: id) }
         model.onScaleChange = { [weak self] scale in self?.setCursorScale(scale) }
-        model.onRestore = { [weak self] in self?.restoreCursor(clearSelection: true, showErrors: true) }
+        model.onRestore = { [weak self] in self?.restoreCursor(showErrors: true) }
         model.onStartupChange = { [weak self] enabled in self?.setStartup(enabled) }
         model.onKeepChange = { [weak self] enabled in self?.setKeepCursorOnQuit(enabled) }
+        model.onAppearanceChange = { [weak self] mode in self?.setAppearance(mode) }
+        model.onLanguageChange = { [weak self] language in self?.setLanguage(language) }
+        model.onUpdateChannelChange = { [weak self] channel in self?.setUpdateChannel(channel) }
+        model.onOpenDirectory = { [weak self] in self?.openUserPawsDirectory() }
+        model.onEmailFeedback = { [weak self] in self?.openEmailFeedback() }
+        model.onCopyEmail = { [weak self] in self?.copyEmail() }
+        model.onCheckUpdates = { [weak self] in self?.checkForUpdates() }
         model.onQuit = { NSApp.terminate(nil) }
+    }
+
+    private var displayUserPawsPath: String {
+        let path = userPawsDirectory.path
+        let home = NSHomeDirectory()
+        if path.hasPrefix(home) {
+            return "~" + path.dropFirst(home.count)
+        }
+        return path
     }
 
     private static func scheduleMain(delay: TimeInterval, fire: @escaping () -> Void) -> () -> Void {
         let work = DispatchWorkItem(block: fire)
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
         return { work.cancel() }
+    }
+
+    private func loadTheme(for entry: CursorThemeCatalog.Entry) throws -> CursorTheme {
+        try CursorTheme(directory: entry.directory)
+    }
+
+    private func refreshPreviewCache() {
+        switch CursorPreviewCachePolicy.action(
+            popoverShown: popover.isShown,
+            hasActiveTheme: activeEntry != nil
+        ) {
+        case .load:
+            loadActivePreviews()
+        case .clear:
+            model.clearPreviewCache()
+        }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -376,23 +140,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         installObservers()
         reloadEntries()
         restoreStoredSelection()
+        model.startupEnabled = startupController?.isEnabled ?? false
+        model.userPawsPath = displayUserPawsPath
+        checkForUpdates(silent: true)
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let plan = CursorQuitPolicy.plan(
-            keepCursorOnQuit: keepCursorOnQuit,
-            hasPendingScale: sliderDebouncer?.hasPending ?? false
+        isTerminating = true
+        let state = currentState()
+        let transition = CursorStatePolicy.transition(
+            state,
+            event: .quit(
+                keepCursorOnQuit: keepCursorOnQuit,
+                hasPendingScale: sliderDebouncer?.hasPending ?? false
+            )
         )
-        switch plan {
-        case .keepCursor:
+        switch transition.action {
+        case .keepCursorQuit:
             eventMerger?.cancel()
         case .flushPendingScaleThenKeepCursor:
             eventMerger?.cancel()
             sliderDebouncer?.flush()
-        case .cancelPendingScaleAndRestore:
+        case .restoreSystemAndQuit:
             eventMerger?.cancel()
             sliderDebouncer?.cancel()
-            restoreCursor(clearSelection: false, showErrors: false)
+            restoreCursor(showErrors: false)
+        default:
+            break
         }
         return .terminateNow
     }
@@ -400,22 +174,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func setupStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
-            if let image = NSImage(systemSymbolName: "pawprint.fill", accessibilityDescription: "猫爪鼠标") {
-                image.isTemplate = true
-                button.image = image
-            } else {
-                button.title = "🐾"
-            }
-            button.toolTip = "猫爪鼠标"
+            button.image = StatusBarIconRenderer.image(active: false)
+            button.imagePosition = .imageOnly
+            button.toolTip = Brand.productName
             button.target = self
-            button.action = #selector(togglePopover(_:))
-            button.sendAction(on: [.leftMouseDown])
+            button.action = #selector(statusItemClicked(_:))
+            button.sendAction(on: [.leftMouseDown, .rightMouseDown])
         }
         popover.delegate = self
         popover.behavior = .transient
-        popover.animates = true
-        popover.contentSize = NSSize(width: 292, height: 420)
+        popover.animates = false
+        popover.appearance = NSAppearance(named: model.appearanceMode == .dark ? .darkAqua : .aqua)
+        popover.contentSize = NSSize(width: PopoverMetrics.width, height: PopoverMetrics.totalHeight)
         statusItem = item
+        updateStatusIcon()
+    }
+
+    private func updateStatusIcon() {
+        let active = activeEntry != nil
+        statusItem?.button?.image = StatusBarIconRenderer.image(active: active)
+        statusItem?.button?.toolTip = Brand.productName
     }
 
     private func installObservers() {
@@ -431,6 +209,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         workspaceCenter.addObserver(
             self, selector: #selector(systemWoke(_:)),
             name: NSWorkspace.screensDidWakeNotification, object: nil
+        )
+        workspaceCenter.addObserver(
+            self, selector: #selector(systemWillSleep(_:)),
+            name: NSWorkspace.willSleepNotification, object: nil
+        )
+        workspaceCenter.addObserver(
+            self, selector: #selector(screensDidSleep(_:)),
+            name: NSWorkspace.screensDidSleepNotification, object: nil
+        )
+        workspaceCenter.addObserver(
+            self, selector: #selector(sessionDidResignActive(_:)),
+            name: NSWorkspace.sessionDidResignActiveNotification, object: nil
         )
         workspaceCenter.addObserver(
             self, selector: #selector(sessionBecameActive(_:)),
@@ -450,12 +240,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         eventMerger.submit(.sessionBecameActive)
     }
 
+    @objc private func systemWillSleep(_ notification: Notification) {
+        eventMerger?.cancel()
+    }
+
+    @objc private func screensDidSleep(_ notification: Notification) {
+        eventMerger?.cancel()
+    }
+
+    @objc private func sessionDidResignActive(_ notification: Notification) {
+        eventMerger?.cancel()
+    }
+
     private func performReapplyEvent(_ event: CursorReapplyEvent) {
         guard let keeper else { return }
         if case .failed(let message) = keeper.handle(event) {
             NSLog("PawCursor: 自动重新换上失败：%@", message)
             if popover.isShown {
-                model.errorMessage = "自动重新换上失败：\(message)"
+                model.showBanner(errorTitle(zh: "自动重新换上失败", en: "Failed to re-apply cursor") + "：\(message)", isError: true)
             }
         }
     }
@@ -466,16 +268,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             throw WindowServerError("没有选中的猫爪")
         }
         do {
+            let theme = try loadTheme(for: entry)
             try autoreleasepool {
-                let theme = try CursorTheme(directory: entry.directory)
                 try windowServer().apply(theme, scale: cursorScale)
             }
             hasActiveSession = WindowServer.hasActiveSession(at: sessionURL)
-            model.errorMessage = nil
+            model.dismissBanner()
             refreshModel()
+            updateStatusIcon()
+            refreshPreviewCache()
         } catch {
             hasActiveSession = WindowServer.hasActiveSession(at: sessionURL)
             refreshModel()
+            updateStatusIcon()
             throw error
         }
     }
@@ -507,57 +312,173 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             fileManager: fileManager
         )
         model.items = entries.map { entry in
-            let image = autoreleasepool { makeThumbnail(for: entry) }
-            return PopoverModel.ThemeItem(id: entry.id, name: entry.name, image: image)
+            let loaded = autoreleasepool { PreviewImageLoader.loadThumbnail(entry: entry, fileManager: fileManager) }
+            return PopoverModel.ThemeItem(
+                id: entry.id,
+                fallbackName: entry.name,
+                image: loaded?.image,
+                offset: loaded?.offset ?? .zero
+            )
         }
-    }
-
-    private func makeThumbnail(for entry: CursorThemeCatalog.Entry) -> NSImage? {
-        guard let url = entry.previewImageURL(fileManager: fileManager),
-              let source = CGImageSourceCreateWithURL(
-                url as CFURL,
-                [kCGImageSourceShouldCache: false] as CFDictionary
-              ) else { return nil }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: 64,
-            kCGImageSourceCreateThumbnailWithTransform: true
-        ]
-        guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(
-            source, 0, options as CFDictionary
-        ) else { return nil }
-        return NSImage(cgImage: thumbnail, size: NSSize(width: 32, height: 32))
+        if let activeID = activeEntry?.id, let refreshed = entries.first(where: { $0.id == activeID }) {
+            activeEntry = refreshed
+        }
     }
 
     private func restoreStoredSelection() {
         hasActiveSession = WindowServer.hasActiveSession(at: sessionURL)
-        if let saved = preferences.selectedThemeID,
-           let entry = entries.first(where: { $0.id == saved }) {
-            autoreleasepool {
-                do {
-                    let theme = try CursorTheme(directory: entry.directory)
-                    if try windowServer().isApplied(theme, scale: cursorScale) {
-                        activeEntry = entry
-                        keeper?.activate(themeID: entry.id)
-                    } else {
-                        apply(entry, showErrors: false)
-                    }
-                } catch {
-                    NSLog("PawCursor: 接管已保存的猫爪失败：%@", error.localizedDescription)
+        let saved = preferences.selectedThemeID
+        if let saved, let entry = entries.first(where: { $0.id == saved }) {
+            var desktop: DesktopCursorState = .unknown
+            var loadedTheme: CursorTheme?
+            do {
+                let theme = try loadTheme(for: entry)
+                loadedTheme = theme
+                if try windowServer().isApplied(theme, scale: cursorScale) {
+                    desktop = .matchesSavedTheme
+                } else if try windowServer().desktopShowsSystemCursor() {
+                    desktop = .systemDefault
+                } else {
+                    desktop = .unknown
                 }
+            } catch {
+                NSLog("PawCursor: 检测已保存的猫爪失败：%@", error.localizedDescription)
             }
+            let state = CursorState(
+                selectedThemeID: saved,
+                activeThemeID: nil,
+                hasActiveSession: hasActiveSession
+            )
+            let transition = CursorStatePolicy.transition(
+                state,
+                event: .launch(savedThemeID: saved, themeAvailable: true, desktop: desktop)
+            )
+            switch transition.action {
+            case .adoptAppliedTheme:
+                guard loadedTheme != nil else { break }
+                activeEntry = entry
+                keeper?.activate(themeID: entry.id)
+                refreshPreviewCache()
+            case .refreshSystemBackupThenReapply, .reapplyTheme:
+                apply(entry, showErrors: false, preloadedTheme: loadedTheme)
+            default:
+                break
+            }
+        } else if let saved {
+            // The custom paw folder was removed: keep any live session so the
+            // restore button never turns into a dead end (rule 6).
+            NSLog("PawCursor: 找不到已保存的猫爪 %@", saved)
         }
         hasActiveSession = WindowServer.hasActiveSession(at: sessionURL)
+        refreshPreviewCache()
         refreshModel()
+        updateStatusIcon()
+    }
+
+    private func currentState() -> CursorState {
+        CursorState(
+            selectedThemeID: preferences.selectedThemeID,
+            activeThemeID: activeEntry?.id,
+            hasActiveSession: hasActiveSession
+        )
     }
 
     private func refreshModel() {
         model.activeEntryID = activeEntry?.id
-        model.activeName = activeEntry?.name
+        model.activeFallbackName = activeEntry?.name
         model.cursorScale = cursorScale
         model.keepCursorOnQuit = keepCursorOnQuit
         model.startupEnabled = startupController?.isEnabled ?? false
-        model.canRestore = activeEntry != nil || hasActiveSession
+        model.appearanceMode = preferences.appearanceMode
+        model.language = preferences.language
+        model.updateChannel = preferences.updateChannel
+        let themeExists = activeEntry.map { fileManager.fileExists(atPath: $0.directory.path) } ?? false
+        model.canRestore = CursorStatePolicy.canRestore(currentState(), themeDirectoryExists: themeExists)
+        model.userPawsPath = displayUserPawsPath
+    }
+
+    private func loadActivePreviews() {
+        guard let entry = activeEntry else {
+            model.previewImages = [:]
+            model.waitAnimation = nil
+            model.previewState = .arrow
+            return
+        }
+        autoreleasepool {
+            var loaded: [CursorPreviewState: LoadedPreviewImage] = [:]
+            let arrow = PreviewImageLoader.loadPreview(
+                state: .arrow, directory: entry.directory, fileManager: fileManager
+            )
+            if let arrow { loaded[.arrow] = arrow }
+            for state in CursorPreviewState.allCases where state != .arrow {
+                if let image = PreviewImageLoader.loadPreview(
+                    state: state, directory: entry.directory, fileManager: fileManager
+                ) ?? arrow {
+                    loaded[state] = image
+                }
+            }
+            model.previewImages = loaded
+            model.waitAnimation = PreviewImageLoader.loadWaitAnimation(
+                directory: entry.directory, fileManager: fileManager
+            )
+        }
+    }
+
+    @objc private func statusItemClicked(_ sender: Any?) {
+        if let event = NSApp.currentEvent, event.type == .rightMouseDown || event.type == .rightMouseUp {
+            showContextMenu()
+        } else {
+            togglePopover(sender)
+        }
+    }
+
+    private func showContextMenu() {
+        let strings = model.strings
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+
+        let open = NSMenuItem(
+            title: strings[.contextOpen],
+            action: #selector(contextMenuOpenPanel(_:)),
+            keyEquivalent: ""
+        )
+        open.target = self
+        menu.addItem(open)
+
+        let restore = NSMenuItem(
+            title: strings[.contextRestore],
+            action: #selector(contextMenuRestore(_:)),
+            keyEquivalent: ""
+        )
+        restore.target = self
+        restore.isEnabled = model.canRestore
+        menu.addItem(restore)
+
+        menu.addItem(.separator())
+
+        let quit = NSMenuItem(
+            title: strings[.contextQuit],
+            action: #selector(contextMenuQuit(_:)),
+            keyEquivalent: ""
+        )
+        quit.target = self
+        menu.addItem(quit)
+
+        if let button = statusItem?.button {
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.minY), in: button)
+        }
+    }
+
+    @objc private func contextMenuOpenPanel(_ sender: Any?) {
+        if !popover.isShown { presentPopover() }
+    }
+
+    @objc private func contextMenuRestore(_ sender: Any?) {
+        restoreCursor(showErrors: true)
+    }
+
+    @objc private func contextMenuQuit(_ sender: Any?) {
+        NSApp.terminate(nil)
     }
 
     @objc private func togglePopover(_ sender: Any?) {
@@ -570,14 +491,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func presentPopover() {
         guard let button = statusItem?.button else { return }
-        reloadEntries()
-        hasActiveSession = WindowServer.hasActiveSession(at: sessionURL)
-        model.errorMessage = nil
-        refreshModel()
+        model.view = .main
+        model.dismissBanner()
         NSApp.activate(ignoringOtherApps: true)
-        popover.contentViewController = NSHostingController(rootView: PopoverView(model: model))
+        let controller = NSHostingController(rootView: PopoverView(model: model))
+        controller.view.appearance = NSAppearance(named: model.appearanceMode == .dark ? .darkAqua : .aqua)
+        popover.appearance = NSAppearance(named: model.appearanceMode == .dark ? .darkAqua : .aqua)
+        popover.contentViewController = controller
+        popover.contentSize = NSSize(width: PopoverMetrics.width, height: PopoverMetrics.totalHeight)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         installGlobalClickMonitor()
+        // First frame uses the cached model so the panel appears immediately;
+        // disk/thumbnail refreshes run after the popover is on screen.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.popover.isShown else { return }
+            self.reloadEntries()
+            self.hasActiveSession = WindowServer.hasActiveSession(at: self.sessionURL)
+            self.refreshPreviewCache()
+            self.refreshModel()
+        }
     }
 
     private func closePopover() {
@@ -606,6 +538,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func popoverDidClose(_ notification: Notification) {
         removeGlobalClickMonitor()
+        model.clearTransientState()
         popover.contentViewController = nil
     }
 
@@ -613,29 +546,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         guard let entry = entries.first(where: { $0.id == id }) else { return }
         sliderDebouncer?.cancel()
         eventMerger?.cancel()
+        let transition = CursorStatePolicy.transition(currentState(), event: .selectTheme(id: id))
+        guard case .applyTheme = transition.action else { return }
         apply(entry, showErrors: true)
     }
 
-    private func apply(_ entry: CursorThemeCatalog.Entry, showErrors: Bool) {
-        autoreleasepool {
-            do {
-                let theme = try CursorTheme(directory: entry.directory)
-                try windowServer().apply(theme, scale: cursorScale)
-                activeEntry = entry
-                keeper?.activate(themeID: entry.id)
-                preferences.selectedThemeID = entry.id
-                hasActiveSession = WindowServer.hasActiveSession(at: sessionURL)
-                model.errorMessage = nil
-                refreshModel()
-            } catch {
-                if showErrors {
-                    reportError("换上 \(entry.name) 失败", error)
-                } else {
-                    NSLog("PawCursor: 换上 \(entry.name) 失败：%@", error.localizedDescription)
-                }
-                hasActiveSession = WindowServer.hasActiveSession(at: sessionURL)
-                refreshModel()
+    private func apply(
+        _ entry: CursorThemeCatalog.Entry,
+        showErrors: Bool,
+        preloadedTheme: CursorTheme? = nil
+    ) {
+        do {
+            let theme: CursorTheme
+            if let preloadedTheme {
+                theme = preloadedTheme
+            } else {
+                theme = try loadTheme(for: entry)
             }
+            try autoreleasepool {
+                try windowServer().apply(theme, scale: cursorScale)
+            }
+            activeEntry = entry
+            keeper?.activate(themeID: entry.id)
+            preferences.selectedThemeID = entry.id
+            hasActiveSession = WindowServer.hasActiveSession(at: sessionURL)
+            model.dismissBanner()
+            refreshPreviewCache()
+            refreshModel()
+            updateStatusIcon()
+            updatePopoverAppearance()
+        } catch {
+            if showErrors {
+                let name = model.itemName(
+                    PopoverModel.ThemeItem(id: entry.id, fallbackName: entry.name, image: nil, offset: .zero),
+                    strings: model.strings
+                )
+                reportError(errorTitle(zh: "换上 \(name) 失败", en: "Failed to apply \(name)"), error)
+            } else {
+                NSLog("PawCursor: 换上 %@ 失败：%@", entry.name, error.localizedDescription)
+            }
+            hasActiveSession = WindowServer.hasActiveSession(at: sessionURL)
+            refreshModel()
+            updateStatusIcon()
         }
     }
 
@@ -646,7 +598,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if abs(model.cursorScale - quantized) > 0.0001 {
             model.cursorScale = quantized
         }
-        guard activeEntry != nil else { return }
+        let transition = CursorStatePolicy.transition(currentState(), event: .changeScale(scale: quantized))
+        guard case .applyTheme = transition.action else { return }
         sliderDebouncer?.submit { [weak self] in
             self?.applyPendingScale()
         }
@@ -654,22 +607,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func applyPendingScale() {
         guard let entry = activeEntry else { return }
-        autoreleasepool {
-            do {
-                let theme = try CursorTheme(directory: entry.directory)
+        do {
+            let theme = try loadTheme(for: entry)
+            try autoreleasepool {
                 try windowServer().apply(theme, scale: cursorScale)
-                hasActiveSession = WindowServer.hasActiveSession(at: sessionURL)
-                model.errorMessage = nil
-                refreshModel()
-            } catch {
-                reportError("调整鼠标大小失败", error)
-                hasActiveSession = WindowServer.hasActiveSession(at: sessionURL)
-                refreshModel()
             }
+            hasActiveSession = WindowServer.hasActiveSession(at: sessionURL)
+            model.dismissBanner()
+            refreshModel()
+            updateStatusIcon()
+        } catch {
+            reportError(errorTitle(zh: "调整鼠标大小失败", en: "Failed to resize cursor"), error)
+            hasActiveSession = WindowServer.hasActiveSession(at: sessionURL)
+            refreshModel()
+            updateStatusIcon()
         }
     }
 
-    private func restoreCursor(clearSelection: Bool, showErrors: Bool) {
+    private func restoreCursor(showErrors: Bool) {
         sliderDebouncer?.cancel()
         eventMerger?.cancel()
         hasActiveSession = WindowServer.hasActiveSession(at: sessionURL)
@@ -682,17 +637,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 try windowServer().restore()
                 activeEntry = nil
                 keeper?.deactivate()
-                if clearSelection {
-                    preferences.selectedThemeID = nil
-                }
+                preferences.selectedThemeID = nil
                 hasActiveSession = WindowServer.hasActiveSession(at: sessionURL)
-                model.errorMessage = nil
+                model.dismissBanner()
+                model.clearPreviewCache()
                 refreshModel()
+                updateStatusIcon()
+                updatePopoverAppearance()
+                if showErrors {
+                    model.showToast(model.strings[.toastRestored])
+                }
             } catch {
                 hasActiveSession = WindowServer.hasActiveSession(at: sessionURL)
                 refreshModel()
+                updateStatusIcon()
                 if showErrors {
-                    reportError("还原系统鼠标失败", error)
+                    reportError(errorTitle(zh: "还原系统鼠标失败", en: "Failed to restore system cursor"), error)
                 } else {
                     NSLog("PawCursor: 还原系统鼠标失败：%@", error.localizedDescription)
                 }
@@ -705,9 +665,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         do {
             try startupController.setEnabled(enabled)
         } catch {
-            reportError("设置开机启动失败", error)
+            reportError(errorTitle(zh: "设置开机启动失败", en: "Failed to update Launch at Login"), error)
         }
         model.startupEnabled = startupController.isEnabled
+        // Rule 5: preference switches never re-apply the paw theme.
     }
 
     private func setKeepCursorOnQuit(_ enabled: Bool) {
@@ -716,10 +677,110 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         model.keepCursorOnQuit = enabled
     }
 
+    private func setAppearance(_ mode: AppearanceMode) {
+        preferences.appearanceMode = mode
+        model.appearanceMode = mode
+        updatePopoverAppearance()
+    }
+
+    private func setLanguage(_ language: AppLanguage) {
+        preferences.language = language
+        model.language = language
+    }
+
+    private func setUpdateChannel(_ channel: UpdateChannel) {
+        preferences.updateChannel = channel
+        model.updateChannel = channel
+        updateCheckGeneration += 1
+        model.resetUpdateForChannelChange()
+        checkForUpdates(silent: true)
+    }
+
+    private func updatePopoverAppearance() {
+        let appearance = NSAppearance(named: model.appearanceMode == .dark ? .darkAqua : .aqua)
+        popover.appearance = appearance
+        popover.contentViewController?.view.appearance = appearance
+    }
+
+    private func openUserPawsDirectory() {
+        do {
+            try fileManager.createDirectory(at: userPawsDirectory, withIntermediateDirectories: true)
+        } catch {
+            reportError(errorTitle(zh: "创建自定义猫爪目录失败", en: "Failed to create themes folder"), error)
+            return
+        }
+        NSWorkspace.shared.open(userPawsDirectory)
+        model.showToast(model.strings[.toastDirOpen])
+    }
+
+    private func openEmailFeedback() {
+        NSWorkspace.shared.open(Brand.mailtoURL)
+    }
+
+    private func copyEmail() {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(Brand.feedbackEmail, forType: .string)
+        model.showToast(model.strings[.toastEmailCopied])
+    }
+
+    private func checkForUpdates(silent: Bool = false) {
+        guard !model.isCheckingUpdates else { return }
+        updateCheckGeneration += 1
+        let generation = updateCheckGeneration
+        model.beginUpdateCheck()
+        let channel = model.updateChannel
+        Task { @MainActor [weak self] in
+            do {
+                var request = URLRequest(url: Brand.releasesAPIURL)
+                request.timeoutInterval = 10
+                request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+                request.setValue("\(Brand.productName)/\(Brand.version)", forHTTPHeaderField: "User-Agent")
+                let (data, response) = try await URLSession.shared.data(for: request)
+                guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                    throw URLError(.badServerResponse)
+                }
+                let result = try UpdateChecker.evaluate(
+                    currentVersion: Brand.version,
+                    channel: channel,
+                    releasesJSON: data
+                )
+                guard let self, self.updateCheckGeneration == generation else { return }
+                self.finishUpdateCheck(result, silent: silent)
+            } catch {
+                guard let self, self.updateCheckGeneration == generation else { return }
+                self.finishUpdateCheckFailure(silent: silent)
+            }
+        }
+    }
+
+    private func finishUpdateCheck(_ result: UpdateCheckResult, silent: Bool) {
+        model.applyUpdateCheckResult(result)
+        guard !silent else { return }
+        let strings = model.strings
+        switch result {
+        case .upToDate:
+            model.showBanner(strings.text(.updateUpToDate, arguments: ["version": Brand.versionDisplay]))
+        case .updateAvailable(let version, _, let downloadURL, _, _):
+            model.showBanner(strings.text(.updateFound, arguments: ["version": version.tagName]))
+            NSWorkspace.shared.open(downloadURL)
+        }
+    }
+
+    private func finishUpdateCheckFailure(silent: Bool) {
+        model.failUpdateCheck()
+        guard !silent else { return }
+        model.showBanner(model.strings[.updateFailed], isError: true)
+    }
+
+    private func errorTitle(zh: String, en: String) -> String {
+        model.language == .en ? en : zh
+    }
+
     private func reportError(_ title: String, _ error: Error) {
         let message = "\(title)：\(error.localizedDescription)"
         if popover.isShown {
-            model.errorMessage = message
+            model.showBanner(message, isError: true)
         } else {
             NSLog("PawCursor: %@", message)
         }
