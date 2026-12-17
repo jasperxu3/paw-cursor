@@ -37,8 +37,60 @@ cp "$BIN" "$APP/Contents/MacOS/paw-cursor-app"
 ICON_TMP="$(mktemp -d "${TMPDIR:-/tmp}/PawCursorIcon.XXXXXX")"
 trap 'rm -rf "$ICON_TMP"' EXIT
 ICONSET_DIR="$ICON_TMP/AppIcon.iconset"
-"$ICON_GEN" "$ICONSET_DIR"
+ICON_DOC="$ICON_TMP/AppIcon.icon"
+mkdir -p "$ICON_DOC/Assets"
+"$ICON_GEN" "$ICONSET_DIR" "$ICON_DOC/Assets/paw.png"
 iconutil -c icns "$ICONSET_DIR" -o "$APP/Contents/Resources/AppIcon.icns"
+
+# macOS 26+: Icon Composer document (solid white fill + paw layer, no glass) compiled by actool
+# into Assets.car so the system does not wrap the icon in its grey frame. Falls back to the icns.
+HAS_ASSET_ICON=0
+cat > "$ICON_DOC/icon.json" <<'ICONJSON'
+{
+  "fill" : {
+    "solid" : "extended-srgb:1.00000,1.00000,1.00000,1.00000"
+  },
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "glass" : false,
+          "hidden" : false,
+          "image-name" : "paw.png",
+          "name" : "paw"
+        }
+      ],
+      "shadow" : {
+        "kind" : "none",
+        "opacity" : 0
+      },
+      "translucency" : {
+        "enabled" : false,
+        "value" : 0
+      }
+    }
+  ],
+  "supported-platforms" : {
+    "squares" : "shared"
+  }
+}
+ICONJSON
+if xcrun --find actool >/dev/null 2>&1; then
+    ACTOOL_OUT="$ICON_TMP/actool"
+    mkdir -p "$ACTOOL_OUT"
+    if xcrun actool "$ICON_DOC" --compile "$ACTOOL_OUT" --output-format human-readable-text \
+        --notices --warnings --errors --platform macosx --minimum-deployment-target 14.0 \
+        --app-icon AppIcon --output-partial-info-plist "$ICON_TMP/actool-partial.plist" >"$ICON_TMP/actool.log" 2>&1 \
+        && [ -f "$ACTOOL_OUT/Assets.car" ]; then
+        cp "$ACTOOL_OUT/Assets.car" "$APP/Contents/Resources/Assets.car"
+        HAS_ASSET_ICON=1
+    else
+        echo "警告：actool 编译 .icon 失败，只带 AppIcon.icns（macOS 26+ 会显示系统灰框）" >&2
+        cat "$ICON_TMP/actool.log" >&2 || true
+    fi
+else
+    echo "警告：找不到 actool，只带 AppIcon.icns（macOS 26+ 会显示系统灰框）" >&2
+fi
 
 THEME_COUNT=0
 for THEME in "${RECOMMENDED_THEMES[@]}"; do
@@ -93,6 +145,9 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 printf 'APPL????' > "$APP/Contents/PkgInfo"
+if [ "$HAS_ASSET_ICON" -eq 1 ]; then
+    /usr/libexec/PlistBuddy -c "Add :CFBundleIconName string AppIcon" "$APP/Contents/Info.plist"
+fi
 
 codesign --force --sign - "$APP" >/dev/null
 codesign --verify --deep --strict "$APP"

@@ -277,15 +277,11 @@ fn render_app_icon(size: u32) -> RgbaImage {
                     if sdf > 0.0 {
                         continue;
                     }
-                    // Opaque white squircle with a faint hairline border.
+                    // Opaque pure white squircle; edge antialiasing comes from
+                    // the 4-sample coverage (no hairline border).
                     let mut r = 255.0;
                     let mut g = 255.0;
                     let mut b = 255.0;
-                    if (-sdf) < 0.9 {
-                        r = 237.0;
-                        g = 237.0;
-                        b = 237.0;
-                    }
                     let gx = (x64 - 32.0) / grid_scale + center_grid.0;
                     let gy = (y64 - 32.0) / grid_scale + center_grid.1;
                     if point_in_poly(&silhouette_polys, gx, gy) {
