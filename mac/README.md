@@ -18,7 +18,10 @@ export CLANG_MODULE_CACHE_PATH="$PWD/.run/mac-app/module-cache"
 
 一条命令打包、签名并生成压缩包（按推荐顺序打入 `art/` 下全部 8 套内置猫爪，
 每套只带 `paw.json` 和 PNG；同时生成纯浅白底 `#FFFFFF` 扁平彩色橘猫爪
-`AppIcon.icns` 并打入 `Contents/Resources/`，更新显示名 `Paw Cursor` 与版本
+`AppIcon.icns`（macOS 14/15 回退）并打入 `Contents/Resources/`；同时用 `PawCursorIconGen`
+导出透明猫爪图层，组装成 Icon Composer `.icon` 文档（纯白实色底 + 猫爪层，关闭玻璃高光/半透明/投影），
+由 `xcrun actool` 编译成 `Assets.car`，Info.plist 加 `CFBundleIconName=AppIcon`，让 macOS 26+ 不再给图标套灰色外框
+（`actool` 不可用或编译失败时只警告并保留 icns）。更新显示名 `Paw Cursor` 与版本
 `1.4.0`，并运行 `codesign --verify --deep --strict`；`build/PawCursor-mac.zip` 上限 16 MiB，超过会报错）：
 
 ```sh

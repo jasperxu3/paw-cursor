@@ -9,7 +9,7 @@ private func fail(_ message: String) -> Never {
     exit(1)
 }
 
-private func renderIcon(pixels: Int) throws -> CGImage {
+private func renderIcon(pixels: Int, pawOnly: Bool = false) throws -> CGImage {
     let space = CGColorSpace(name: CGColorSpace.sRGB)!
     guard let context = CGContext(
         data: nil,
@@ -29,10 +29,13 @@ private func renderIcon(pixels: Int) throws -> CGImage {
     context.clear(CGRect(x: 0, y: 0, width: 64, height: 64))
 
     // Flat pure white squircle (no outer drop shadow or hairline border).
-    let squircle = PawArtwork.logoBackgroundPath()
-    context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
-    context.addPath(squircle)
-    context.fillPath()
+    // pawOnly: transparent canvas for the .icon layer; the system supplies the white fill and mask.
+    if !pawOnly {
+        let squircle = PawArtwork.logoBackgroundPath()
+        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        context.addPath(squircle)
+        context.fillPath()
+    }
 
     // Flat coloured orange paw, reduced by 20% relative to the full canvas.
     let pawRect = CGRect(x: 64 * 0.10, y: 64 * 0.10, width: 64 * 0.80, height: 64 * 0.80)
@@ -91,11 +94,22 @@ private func renderIcon(pixels: Int) throws -> CGImage {
 }
 
 let arguments = CommandLine.arguments
-guard arguments.count == 2 else {
-    fail("用法：paw-cursor-icon <AppIcon.iconset 目录>")
+guard arguments.count == 2 || arguments.count == 3 else {
+    fail("用法：paw-cursor-icon <AppIcon.iconset 目录> [paw-layer.png]")
 }
 let iconsetURL = URL(fileURLWithPath: arguments[1], isDirectory: true)
 do {
+    if arguments.count == 3 {
+        let layerURL = URL(fileURLWithPath: arguments[2])
+        try FileManager.default.createDirectory(
+            at: layerURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let layer = try renderIcon(pixels: 1024, pawOnly: true)
+        guard let dest = CGImageDestinationCreateWithURL(layerURL as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+            fail("无法写入猫爪图层")
+        }
+        CGImageDestinationAddImage(dest, layer, nil)
+        guard CGImageDestinationFinalize(dest) else { fail("无法写入猫爪图层") }
+    }
     try FileManager.default.createDirectory(at: iconsetURL, withIntermediateDirectories: true)
     let specs: [(String, Int)] = [
         ("icon_16x16.png", 16),
