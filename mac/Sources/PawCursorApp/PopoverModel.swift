@@ -59,6 +59,9 @@ final class PopoverModel: ObservableObject {
     var isCheckingUpdates: Bool { updateIndicator.isChecking }
     var updateAvailableVersion: String? { updateIndicator.availableUpdateVersion }
     var showsUpdateIcon: Bool { updateIndicator.showsUpdateIcon }
+    var footerSettingsPresentation: FooterSettingsPresentation {
+        FooterSettingsPresentation(isSettingsView: view == .settings)
+    }
 
     func activeName(_ strings: AppStrings) -> String {
         guard let id = activeEntryID else { return strings[.stageSystem] }

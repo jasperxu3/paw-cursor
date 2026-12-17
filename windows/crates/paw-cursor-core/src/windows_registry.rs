@@ -113,6 +113,32 @@ impl WindowsCursorRegistry {
         Ok(RegKey(hkey))
     }
 
+    /// Open a key only for reading. A missing key/value is a normal absent
+    /// state (e.g. first run with no `Run` key) and must not be logged as an
+    /// error; genuine access failures are still logged.
+    fn open_key_for_query(&self, root: HKEY, subkey: &str) -> Result<Option<RegKey>> {
+        let subkey_w = wide(subkey);
+        let mut hkey: HKEY = null_mut();
+        let status = unsafe {
+            RegOpenKeyExW(root, subkey_w.as_ptr(), 0, KEY_QUERY_VALUE, &mut hkey)
+        };
+        if status == ERROR_FILE_NOT_FOUND {
+            return Ok(None);
+        }
+        if status != ERROR_SUCCESS || hkey.is_null() {
+            let err = reg_error("RegOpenKeyExW(HKCU)", status);
+            self.log_status_failure(
+                "registry",
+                "open_key",
+                &err.to_string(),
+                status,
+                &format!("subkey=\"{}\"", diagnostics::escape_log_field(subkey)),
+            );
+            return Err(err);
+        }
+        Ok(Some(RegKey(hkey)))
+    }
+
     /// Enumerate value names to recover the original stored casing. Windows
     /// registry value names are ASCII case-insensitive, but backup/restore
     /// must preserve the author's original key name spelling.
@@ -224,7 +250,9 @@ impl WindowsCursorRegistry {
 
 impl CursorRegistry for WindowsCursorRegistry {
     fn query_string(&self, subkey: &str, name: &str) -> Result<Option<RegStringValue>> {
-        let key = self.open_key(HKEY_CURRENT_USER, subkey, "RegOpenKeyExW(HKCU)")?;
+        let Some(key) = self.open_key_for_query(HKEY_CURRENT_USER, subkey)? else {
+            return Ok(None);
+        };
         let Some(actual_name) = self.find_actual_value_name(&key, name)? else {
             return Ok(None);
         };
@@ -346,7 +374,9 @@ impl CursorRegistry for WindowsCursorRegistry {
     }
 
     fn query_dword(&self, subkey: &str, name: &str) -> Result<Option<u32>> {
-        let key = self.open_key(HKEY_CURRENT_USER, subkey, "RegOpenKeyExW(HKCU)")?;
+        let Some(key) = self.open_key_for_query(HKEY_CURRENT_USER, subkey)? else {
+            return Ok(None);
+        };
         let name_w = wide(name);
         let mut value_type: u32 = 0;
         let mut buffer = [0u8; 4];

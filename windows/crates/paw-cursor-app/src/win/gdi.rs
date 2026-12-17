@@ -1,7 +1,6 @@
 //! Thin GDI+ helper layer: anti-aliased double-buffered drawing primitives,
 //! RGBA image blitting, text, and runtime scheme-3 tray icon rendering.
 
-use super::paw_paths;
 use paw_cursor_core::{encode_icon_dib, RgbaImage};
 use std::ptr::null_mut;
 use windows_sys::Win32::Graphics::Gdi::HDC;
@@ -197,10 +196,80 @@ pub enum Align {
 pub struct Painter {
     pub g: *mut GpGraphics,
     pub scale: f32,
+    origin_x: f32,
+    origin_y: f32,
+    owned_bitmap: *mut GpBitmap,
 }
 
 impl Painter {
     pub fn from_hdc(hdc: HDC, scale: f32) -> Option<Self> {
+        let g = Self::graphics_from_hdc(hdc)?;
+        Some(Self {
+            g,
+            scale,
+            origin_x: 0.0,
+            origin_y: 0.0,
+            owned_bitmap: null_mut(),
+        })
+    }
+
+    /// Wrap a premultiplied 32-bpp BGRA pixel buffer (e.g. DIB section bits)
+    /// directly as a GDI+ drawing surface. The buffer must stay alive while
+    /// the painter exists.
+    pub fn from_pixels(
+        width: i32,
+        height: i32,
+        pixels: &mut [u8],
+        scale: f32,
+        origin_x: f32,
+        origin_y: f32,
+    ) -> Option<Self> {
+        if width <= 0
+            || height <= 0
+            || pixels.len() < width as usize * height as usize * 4
+        {
+            return None;
+        }
+        let mut bitmap: *mut GpBitmap = null_mut();
+        let status = unsafe {
+            GdipCreateBitmapFromScan0(
+                width,
+                height,
+                width * 4,
+                PIXEL_FORMAT_32BPP_PARGB,
+                pixels.as_mut_ptr(),
+                &mut bitmap,
+            )
+        };
+        if status != 0 || bitmap.is_null() {
+            return None;
+        }
+        let mut g: *mut GpGraphics = null_mut();
+        if unsafe { GdipGetImageGraphicsContext(bitmap as *mut GpImage, &mut g) } != 0
+            || g.is_null()
+        {
+            unsafe {
+                GdipDisposeImage(bitmap as *mut GpImage);
+            }
+            return None;
+        }
+        unsafe {
+            GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
+            GdipSetTextRenderingHint(g, TextRenderingHintAntiAliasGridFit);
+            GdipSetInterpolationMode(g, InterpolationModeHighQualityBicubic);
+            GdipSetPixelOffsetMode(g, PixelOffsetModeHighQuality);
+            GdipSetPageUnit(g, UnitPixel);
+        }
+        Some(Self {
+            g,
+            scale,
+            origin_x,
+            origin_y,
+            owned_bitmap: bitmap,
+        })
+    }
+
+    fn graphics_from_hdc(hdc: HDC) -> Option<*mut GpGraphics> {
         let mut g: *mut GpGraphics = null_mut();
         let status = unsafe { GdipCreateFromHDC(hdc, &mut g) };
         if status != 0 || g.is_null() {
@@ -213,7 +282,15 @@ impl Painter {
             GdipSetPixelOffsetMode(g, PixelOffsetModeHighQuality);
             GdipSetPageUnit(g, UnitPixel);
         }
-        Some(Self { g, scale })
+        Some(g)
+    }
+
+    fn tx(&self, x: f32) -> f32 {
+        x * self.scale + self.origin_x
+    }
+
+    fn ty(&self, y: f32) -> f32 {
+        y * self.scale + self.origin_y
     }
 
     pub fn clear(&self, color: u32) {
@@ -223,8 +300,8 @@ impl Painter {
     }
 
     pub fn set_clip_rect(&self, x: f32, y: f32, w: f32, h: f32) {
-        let px = x * self.scale;
-        let py = y * self.scale;
+        let px = self.tx(x);
+        let py = self.ty(y);
         unsafe {
             GdipSetClipRect(self.g, px, py, w * self.scale, h * self.scale, CombineModeReplace);
         }
@@ -297,7 +374,7 @@ impl Painter {
 
     pub fn fill_round_rect(&self, x: f32, y: f32, w: f32, h: f32, r: f32, color: u32) {
         let s = self.scale;
-        let path = Self::round_rect_path(x * s, y * s, w * s, h * s, r * s);
+        let path = Self::round_rect_path(self.tx(x), self.ty(y), w * s, h * s, r * s);
         if path.is_null() {
             return;
         }
@@ -313,7 +390,7 @@ impl Painter {
 
     pub fn stroke_round_rect(&self, x: f32, y: f32, w: f32, h: f32, r: f32, color: u32, width: f32) {
         let s = self.scale;
-        let path = Self::round_rect_path(x * s, y * s, w * s, h * s, r * s);
+        let path = Self::round_rect_path(self.tx(x), self.ty(y), w * s, h * s, r * s);
         if path.is_null() {
             return;
         }
@@ -335,8 +412,8 @@ impl Painter {
                 GdipFillRectangle(
                     self.g,
                     brush as *mut GpBrush,
-                    x * s,
-                    y * s,
+                    self.tx(x),
+                    self.ty(y),
                     w * s,
                     h * s,
                 );
@@ -353,8 +430,8 @@ impl Painter {
                 GdipFillEllipse(
                     self.g,
                     brush as *mut GpBrush,
-                    (cx - radius) * s,
-                    (cy - radius) * s,
+                    self.tx(cx - radius),
+                    self.ty(cy - radius),
                     radius * 2.0 * s,
                     radius * 2.0 * s,
                 );
@@ -371,8 +448,8 @@ impl Painter {
                 GdipDrawEllipse(
                     self.g,
                     pen,
-                    (cx - radius) * s,
-                    (cy - radius) * s,
+                    self.tx(cx - radius),
+                    self.ty(cy - radius),
                     radius * 2.0 * s,
                     radius * 2.0 * s,
                 );
@@ -386,7 +463,7 @@ impl Painter {
         let pen = Self::pen(color, width * s);
         unsafe {
             if !pen.is_null() {
-                GdipDrawLine(self.g, pen, x1 * s, y1 * s, x2 * s, y2 * s);
+                GdipDrawLine(self.g, pen, self.tx(x1), self.ty(y1), self.tx(x2), self.ty(y2));
                 GdipDeletePen(pen);
             }
         }
@@ -397,7 +474,7 @@ impl Painter {
         let pen = Self::pen(color, width * s);
         unsafe {
             if !pen.is_null() {
-                GdipDrawArc(self.g, pen, x * s, y * s, w * s, h * s, start, sweep);
+                GdipDrawArc(self.g, pen, self.tx(x), self.ty(y), w * s, h * s, start, sweep);
                 GdipDeletePen(pen);
             }
         }
@@ -407,7 +484,6 @@ impl Painter {
         if pts.len() < 3 {
             return;
         }
-        let s = self.scale;
         let mut path: *mut GpPath = null_mut();
         unsafe {
             if GdipCreatePath(FillModeAlternate, &mut path) != 0 || path.is_null() {
@@ -416,10 +492,16 @@ impl Painter {
             GdipStartPathFigure(path);
             for (i, (x, y)) in pts.iter().enumerate() {
                 if i == 0 {
-                    GdipAddPathLine(path, x * s, y * s, x * s, y * s);
+                    GdipAddPathLine(path, self.tx(*x), self.ty(*y), self.tx(*x), self.ty(*y));
                 } else {
                     let (px, py) = pts[i - 1];
-                    GdipAddPathLine(path, px * s, py * s, x * s, y * s);
+                    GdipAddPathLine(
+                        path,
+                        self.tx(px),
+                        self.ty(py),
+                        self.tx(*x),
+                        self.ty(*y),
+                    );
                 }
             }
             GdipClosePathFigure(path);
@@ -493,8 +575,8 @@ impl Painter {
             }
             let wide_text: Vec<u16> = text.encode_utf16().collect();
             let rect = RectF {
-                X: x * s,
-                Y: y * s,
+                X: self.tx(x),
+                Y: self.ty(y),
                 Width: w * s,
                 Height: h * s,
             };
@@ -556,8 +638,8 @@ impl Painter {
             return;
         }
         let s = self.scale;
-        let x = (dest.0 * s).round() as i32;
-        let y = (dest.1 * s).round() as i32;
+        let x = (dest.0 * s).round() as i32 + self.origin_x.round() as i32;
+        let y = (dest.1 * s).round() as i32 + self.origin_y.round() as i32;
         let dw = (dest.2 * s).round().max(1.0) as i32;
         let dh = (dest.3 * s).round().max(1.0) as i32;
         unsafe {
@@ -587,6 +669,11 @@ impl Drop for Painter {
         if !self.g.is_null() {
             unsafe {
                 GdipDeleteGraphics(self.g);
+            }
+        }
+        if !self.owned_bitmap.is_null() {
+            unsafe {
+                GdipDisposeImage(self.owned_bitmap as *mut GpImage);
             }
         }
     }
@@ -619,168 +706,11 @@ pub fn destroy_icon(icon: HICON) {
     }
 }
 
-fn bgra_pixels_to_bgra_then_need_transparent(size: usize, buf: &[u8]) -> RgbaImage {
-    // GDI+ PARGB buffer [B,G,R,A] premultiplied -> straight RGBA.
-    let mut pixels = vec![0u8; size * size * 4];
-    for (src, dst) in buf.chunks_exact(4).zip(pixels.chunks_exact_mut(4)) {
-        let a = src[3] as u32;
-        if a == 0 {
-            continue;
-        }
-        dst[0] = (((src[2] as u32) * 255 + a / 2) / a).min(255) as u8;
-        dst[1] = (((src[1] as u32) * 255 + a / 2) / a).min(255) as u8;
-        dst[2] = (((src[0] as u32) * 255 + a / 2) / a).min(255) as u8;
-        dst[3] = src[3];
+/// Render the tray `HICON` from the embedded orange paw artwork.
+/// `active`: colorful orange paw; restored: gray ~60% opacity.
+pub fn render_tray_icon(active: bool, size: u32) -> HICON {
+    match crate::tray_icon::render_tray_image(active, size) {
+        std::result::Result::Ok(image) => hicon_from_rgba(&image),
+        std::result::Result::Err(_) => null_mut(),
     }
-    RgbaImage::new(size as u32, size as u32, pixels).expect("tray icon buffer")
-}
-
-/// Scheme 3 tray icon: active = solid outline + 3 transparent cut-out toe slits
-/// + soft green dot; system = hollow outline + 3 toe strokes, no dot.
-pub fn render_tray_icon(active: bool, size: i32, dark_taskbar: bool) -> HICON {
-    let size = size.clamp(16, 32);
-    let mut buf = vec![0u8; (size * size * 4) as usize];
-    let mut bitmap: *mut GpBitmap = null_mut();
-    let status = unsafe {
-        GdipCreateBitmapFromScan0(
-            size,
-            size,
-            size * 4,
-            PIXEL_FORMAT_32BPP_PARGB,
-            buf.as_mut_ptr(),
-            &mut bitmap,
-        )
-    };
-    if status != 0 || bitmap.is_null() {
-        return null_mut();
-    }
-    let mut g: *mut GpGraphics = null_mut();
-    if unsafe { GdipGetImageGraphicsContext(bitmap as *mut GpImage, &mut g) } != 0 || g.is_null() {
-        unsafe {
-            GdipDisposeImage(bitmap as *mut GpImage);
-        }
-        return null_mut();
-    }
-    unsafe {
-        GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
-        GdipSetPixelOffsetMode(g, PixelOffsetModeHighQuality);
-        GdipSetCompositingQuality(g, CompositingQualityHighQuality);
-        GdipSetPageUnit(g, UnitPixel);
-        GdipGraphicsClear(g, 0);
-    }
-
-    let mapping = paw_paths::Mapping::for_size(size as f32);
-    let silhouette = paw_paths::silhouette();
-    let toes = paw_paths::toes();
-    // Dark taskbar -> warm white glyph; light taskbar -> dark charcoal glyph.
-    let ink = if dark_taskbar {
-        0xFFF7_F2EAu32
-    } else {
-        0xFF1D_1D22u32
-    };
-    let mut path: *mut GpPath = null_mut();
-    if unsafe { GdipCreatePath(FillModeAlternate, &mut path) } == 0 {
-        unsafe {
-            GdipStartPathFigure(path);
-            for (i, p) in silhouette.iter().enumerate() {
-                let (x, y) = mapping.pt(p);
-                if i == 0 {
-                    GdipAddPathLine(path, x, y, x, y);
-                } else {
-                    let (px, py) = mapping.pt(&silhouette[i - 1]);
-                    GdipAddPathLine(path, px, py, x, y);
-                }
-            }
-            GdipClosePathFigure(path);
-        }
-        if active {
-            let mut brush: *mut GpSolidFill = null_mut();
-            if unsafe { GdipCreateSolidFill(ink, &mut brush) } == 0 {
-                unsafe {
-                    GdipFillPath(g, brush as *mut GpBrush, path);
-                    GdipDeleteBrush(brush as *mut GpBrush);
-                }
-            }
-            // Cut out the 3 toe slits as true transparent negative space.
-            unsafe {
-                GdipSetCompositingMode(g, CompositingModeSourceCopy);
-            }
-            let slit_width = (size as f32 * 0.085).max(1.0);
-            for toe in &toes {
-                let mut pen: *mut GpPen = null_mut();
-                if unsafe { GdipCreatePen1(0x0000_0000, slit_width, UnitPixel, &mut pen) } == 0 {
-                    unsafe {
-                        GdipSetPenStartCap(pen, LineCapRound);
-                        GdipSetPenEndCap(pen, LineCapRound);
-                        GdipSetPenLineJoin(pen, LineJoinRound);
-                        for w in toe.windows(2) {
-                            let (x1, y1) = mapping.pt(&w[0]);
-                            let (x2, y2) = mapping.pt(&w[1]);
-                            GdipDrawLine(g, pen, x1, y1, x2, y2);
-                        }
-                        GdipDeletePen(pen);
-                    }
-                }
-            }
-            unsafe {
-                GdipSetCompositingMode(g, CompositingModeSourceOver);
-            }
-            // Soft status green dot top-right.
-            let dot_r = (size as f32 * 0.14).max(1.6);
-            let dot_c = size as f32 * 0.80;
-            let mut dot_brush: *mut GpSolidFill = null_mut();
-            if unsafe { GdipCreateSolidFill(0xFF22_C55E, &mut dot_brush) } == 0 {
-                unsafe {
-                    GdipFillEllipse(
-                        g,
-                        dot_brush as *mut GpBrush,
-                        dot_c - dot_r,
-                        dot_c - dot_r,
-                        dot_r * 2.0,
-                        dot_r * 2.0,
-                    );
-                    GdipDeleteBrush(dot_brush as *mut GpBrush);
-                }
-            }
-        } else {
-            // System state: hollow outline + 3 toe strokes.
-            let pen_width = (size as f32 * 0.075).max(1.1);
-            let mut pen: *mut GpPen = null_mut();
-            if unsafe { GdipCreatePen1(ink, pen_width, UnitPixel, &mut pen) } == 0 {
-                unsafe {
-                    GdipSetPenLineJoin(pen, LineJoinRound);
-                    GdipSetPenStartCap(pen, LineCapRound);
-                    GdipSetPenEndCap(pen, LineCapRound);
-                    GdipDrawPath(g, pen, path);
-                    GdipDeletePen(pen);
-                }
-            }
-            let toe_width = (size as f32 * 0.062).max(1.0);
-            for toe in &toes {
-                let mut pen: *mut GpPen = null_mut();
-                if unsafe { GdipCreatePen1(ink, toe_width, UnitPixel, &mut pen) } == 0 {
-                    unsafe {
-                        GdipSetPenLineJoin(pen, LineJoinRound);
-                        GdipSetPenStartCap(pen, LineCapRound);
-                        GdipSetPenEndCap(pen, LineCapRound);
-                        for w in toe.windows(2) {
-                            let (x1, y1) = mapping.pt(&w[0]);
-                            let (x2, y2) = mapping.pt(&w[1]);
-                            GdipDrawLine(g, pen, x1, y1, x2, y2);
-                        }
-                        GdipDeletePen(pen);
-                    }
-                }
-            }
-        }
-        unsafe {
-            GdipDeletePath(path);
-        }
-    }
-    unsafe {
-        GdipDeleteGraphics(g);
-        GdipDisposeImage(bitmap as *mut GpImage);
-    }
-    let image = bgra_pixels_to_bgra_then_need_transparent(size as usize, &buf);
-    hicon_from_rgba(&image)
 }

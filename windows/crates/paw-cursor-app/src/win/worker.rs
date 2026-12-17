@@ -4,9 +4,8 @@
 
 use paw_cursor_core::windows_registry::WindowsCursorRegistry;
 use paw_cursor_core::{
-    apply_theme_checked, decide_update, format_run_command, restore_theme, ApplyOptions,
-    CursorRegistry, CursorScale, RegStringKind, Theme, UpdateChannel, UpdateDecision,
-    CURRENT_VERSION, RUN_SUBKEY, RUN_VALUE_NAME,
+    apply_theme_checked, decide_update, restore_theme, update_autostart, ApplyOptions,
+    CursorScale, Theme, UpdateChannel, UpdateDecision, CURRENT_VERSION,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -150,12 +149,7 @@ fn run_restore(root: &PathBuf, report_missing: bool) -> Option<AppError> {
 
 fn run_autostart(root: &PathBuf, enable: bool, exe_path: &str) -> Option<String> {
     let mut registry = WindowsCursorRegistry::with_data_root(root);
-    let result = if enable {
-        let command = format_run_command(exe_path);
-        registry.write_string(RUN_SUBKEY, RUN_VALUE_NAME, RegStringKind::RegSz, &command)
-    } else {
-        registry.delete_value(RUN_SUBKEY, RUN_VALUE_NAME)
-    };
+    let result = update_autostart(&mut registry, enable, exe_path);
     result.err().map(|err| err.to_string())
 }
 

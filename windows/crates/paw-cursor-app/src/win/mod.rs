@@ -2,23 +2,29 @@
 
 pub mod gdi;
 pub mod http;
-pub mod paw_paths;
 pub mod render;
 pub mod worker;
 
 use crate::ui::{
-    hover_hit_with_metrics, main_layout_for, pt_from_scale, pt_from_slider_x, scale_from_pt,
-    settings_layout_for, Hit, Pressed, PreviewState, UiMetrics, UiState, UpdateUi, View,
-    WINDOW_HEIGHT, WINDOW_WIDTH,
+    footer_settings_label_key, hover_hit_with_metrics, main_layout_for, panel_geometry_for,
+    pt_from_scale, pt_from_slider_x, scale_from_pt, settings_layout_for, shadow_margin_px, Hit,
+    PanelGeometry, Pressed, PreviewState, UiMetrics, UiState, UpdateUi, View, WINDOW_HEIGHT,
+    WINDOW_WIDTH,
 };
 use crate::op_events::{ApplyResult, PendingOps, RestoreResult};
+use crate::palette::Palette;
+use crate::repaint::RepaintGate;
+use crate::shadow_cache::{ShadowCache, ShadowCacheKey};
+use crate::tray_icon::tray_icon_size_for_metric;
+use crate::tray_retry::{TrayRetryState, TRAY_RETRY_INTERVAL_MS};
 use gdi::{destroy_icon, hicon_from_rgba, init_gdiplus, render_tray_icon, shutdown_gdiplus, wide};
 use paw_cursor_core::windows_registry::WindowsCursorRegistry;
 use paw_cursor_core::{
-    format_cursor_failure, load_backup, run_command_matches, strip_verbatim_prefix, tr, Config,
-    CursorRegistry, CursorScale, Language, ScaleDebouncer, SessionState, Theme, ThemeCatalog,
-    UpdateChannel, UpdateDecision, RUN_SUBKEY, RUN_VALUE_NAME,
+    format_cursor_failure, load_backup, read_autostart_command, run_command_matches,
+    should_show_tray_hint, strip_verbatim_prefix, tr, Config, CursorScale, Language,
+    ScaleDebouncer, SessionState, Theme, ThemeCatalog, UpdateChannel, UpdateDecision,
 };
+use core::ffi::c_void;
 use std::cell::RefCell;
 use std::mem::{size_of, zeroed};
 use std::path::PathBuf;
@@ -45,6 +51,8 @@ const WINDOW_CLASS_PANEL: &str = "PawCursorPanel";
 const MUTEX_NAME: &str = "Local\\PawCursorSingleInstance";
 const TIMER_ID: usize = 1;
 const ANIM_TIMER_ID: usize = 2;
+const TRAY_RETRY_TIMER_ID: usize = 3;
+const WM_APP_PRESENT: u32 = WM_APP + 4;
 const TRAY_ID: u32 = 1;
 const MENU_OPEN: usize = 1001;
 const MENU_RESTORE: usize = 1002;
@@ -54,12 +62,18 @@ pub static APP_ICON_48: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app_ic
 static APP_ICON_32: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app_icon_32.rgba"));
 static APP_PTR: AtomicPtr<RefCell<App>> = AtomicPtr::new(null_mut());
 
-struct BackBuffer {
-    hdc: HDC,
-    bmp: HBITMAP,
-    old: HGDIOBJ,
-    w: i32,
-    h: i32,
+struct PanelSurface {
+    card: Vec<u8>,
+    card_w: i32,
+    card_h: i32,
+    layer_dc: HDC,
+    layer_bmp: HBITMAP,
+    layer_old: HGDIOBJ,
+    layer_bits: *mut u8,
+    win_w: i32,
+    win_h: i32,
+    margin: i32,
+    scale: f32,
 }
 
 enum MouseUpAction {
@@ -68,56 +82,63 @@ enum MouseUpAction {
     Click(Hit),
 }
 
-impl Drop for BackBuffer {
+impl Drop for PanelSurface {
     fn drop(&mut self) {
         unsafe {
-            if !self.old.is_null() {
-                SelectObject(self.hdc, self.old);
+            if !self.layer_old.is_null() {
+                SelectObject(self.layer_dc, self.layer_old);
             }
-            if !self.bmp.is_null() {
-                DeleteObject(self.bmp);
+            if !self.layer_bmp.is_null() {
+                DeleteObject(self.layer_bmp);
             }
-            if !self.hdc.is_null() {
-                DeleteDC(self.hdc);
+            if !self.layer_dc.is_null() {
+                DeleteDC(self.layer_dc);
             }
         }
     }
 }
 
-/// Ensure the back buffer matches the target size and render the current UI
-/// into it, returning its HDC for copying to the window.
-fn ensure_backbuffer(app: &mut App, ref_hdc: HDC, w: i32, h: i32) -> Option<HDC> {
-    let need_new = match &app.backbuffer {
-        Some(bb) => bb.w != w || bb.h != h,
-        None => true,
-    };
-    if need_new {
-        app.backbuffer = None;
-        let mem_dc = unsafe { CreateCompatibleDC(ref_hdc) };
-        if !mem_dc.is_null() {
-            let bmp = unsafe { CreateCompatibleBitmap(ref_hdc, w, h) };
-            if !bmp.is_null() {
-                let old = unsafe { SelectObject(mem_dc, bmp) };
-                app.backbuffer = Some(BackBuffer {
-                    hdc: mem_dc,
-                    bmp,
-                    old,
-                    w,
-                    h,
-                });
-            } else {
-                unsafe {
-                    DeleteDC(mem_dc);
-                }
-            }
+impl PanelSurface {
+    fn new(card_w: i32, card_h: i32, scale: f32) -> Option<Self> {
+        let margin = shadow_margin_px(scale);
+        let win_w = card_w + margin * 2;
+        let win_h = card_h + margin * 2;
+        let layer_dc = unsafe { CreateCompatibleDC(null_mut()) };
+        if layer_dc.is_null() {
+            return None;
         }
+        let mut bmi: BITMAPINFO = unsafe { zeroed() };
+        bmi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+        bmi.bmiHeader.biWidth = win_w;
+        bmi.bmiHeader.biHeight = -win_h; // top-down
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+        let mut bits: *mut c_void = null_mut();
+        let layer_bmp = unsafe {
+            CreateDIBSection(layer_dc, &bmi, DIB_RGB_COLORS, &mut bits, null_mut(), 0)
+        };
+        if layer_bmp.is_null() || bits.is_null() {
+            unsafe {
+                DeleteDC(layer_dc);
+            }
+            return None;
+        }
+        let layer_old = unsafe { SelectObject(layer_dc, layer_bmp) };
+        Some(Self {
+            card: vec![0u8; card_w as usize * card_h as usize * 4],
+            card_w,
+            card_h,
+            layer_dc,
+            layer_bmp,
+            layer_old,
+            layer_bits: bits as *mut u8,
+            win_w,
+            win_h,
+            margin,
+            scale,
+        })
     }
-    let hdc = match &app.backbuffer {
-        Some(bb) => bb.hdc,
-        None => return None,
-    };
-    render::render_panel(app, hdc, w, h);
-    Some(hdc)
 }
 
 /// Opt the panel out of DWM open/close transitions so it appears instantly.
@@ -177,7 +198,14 @@ pub struct App {
     wait_anim_started: Instant,
     pub tiles: Vec<Option<paw_cursor_core::PreviewImage>>,
     pub active_theme_name: String,
-    backbuffer: Option<BackBuffer>,
+    surface: Option<PanelSurface>,
+    /// Shadow underlay kept across hide/show so reopening the panel does not
+    /// recompute it unless its size, DPI scale, margin or light/dark mode changes.
+    shadow: ShadowCache,
+    repaint: RepaintGate,
+    panel_margin_px: i32,
+    tray_retry: TrayRetryState,
+    tray_retry_timer_active: bool,
     tick_timer_active: bool,
     anim_timer_active: bool,
     anim_timer_interval_ms: u32,
@@ -209,17 +237,6 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-fn system_uses_light_theme() -> bool {
-    let registry = WindowsCursorRegistry::new();
-    match registry.query_dword(
-        "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-        "SystemUsesLightTheme",
-    ) {
-        Ok(Some(value)) => value != 0,
-        _ => true,
-    }
-}
-
 fn ui_font_name(lang: Language) -> &'static str {
     match lang {
         Language::Zh => "Microsoft YaHei UI",
@@ -232,6 +249,7 @@ fn measure_ui_metrics(
     update: &UpdateUi,
     paw_active: bool,
     scale: f32,
+    view: View,
 ) -> UiMetrics {
     let font = ui_font_name(lang);
     let restore_label = if paw_active {
@@ -244,7 +262,7 @@ fn measure_ui_metrics(
     // button never clips and its width does not jump when active toggles
     // between Regular and Bold.
     let settings_text_w = gdi::measure_text_width(
-        tr(lang, "foot.settings.label"),
+        tr(lang, footer_settings_label_key(view)),
         10.5,
         true,
         font,
@@ -265,11 +283,7 @@ fn measure_ui_metrics(
 
 fn run_key_state() -> Option<String> {
     let registry = WindowsCursorRegistry::new();
-    registry
-        .query_string(RUN_SUBKEY, RUN_VALUE_NAME)
-        .ok()
-        .flatten()
-        .map(|value| value.value)
+    read_autostart_command(&registry).ok().flatten()
 }
 
 fn app_cell() -> Option<&'static RefCell<App>> {
@@ -329,7 +343,13 @@ impl App {
         let autostart = run_key_state().is_some();
         let themes_root = root.join("Themes");
         let ui = UiState::default();
-        let metrics = measure_ui_metrics(config.language, &ui.update, session.active, 1.0);
+        let metrics = measure_ui_metrics(
+            config.language,
+            &ui.update,
+            session.active,
+            1.0,
+            ui.view,
+        );
         App {
             hinstance,
             host_hwnd,
@@ -370,7 +390,12 @@ impl App {
             wait_anim_started: Instant::now(),
             tiles: Vec::new(),
             active_theme_name: active_name,
-            backbuffer: None,
+            surface: None,
+            shadow: ShadowCache::new(),
+            repaint: RepaintGate::new(),
+            panel_margin_px: shadow_margin_px(1.0),
+            tray_retry: TrayRetryState::new(),
+            tray_retry_timer_active: false,
             tick_timer_active: false,
             anim_timer_active: false,
             anim_timer_interval_ms: 0,
@@ -390,11 +415,19 @@ impl App {
         self.wait_anim_started.elapsed().as_millis() as u64
     }
 
-    fn invalidate(&self) {
-        if !self.panel_hwnd.is_null() {
-            unsafe {
-                InvalidateRect(self.panel_hwnd, null_mut(), 0);
-            }
+    /// Request a repaint. Layered windows updated via `UpdateLayeredWindow`
+    /// are not guaranteed to receive `WM_PAINT`, so post a custom message
+    /// instead; `RepaintGate` merges bursts into at most one queued message.
+    fn invalidate(&mut self) {
+        if self.panel_hwnd.is_null() || !self.panel_visible() {
+            return;
+        }
+        if !self.repaint.request() {
+            return;
+        }
+        let posted = unsafe { PostMessageW(self.panel_hwnd, WM_APP_PRESENT, 0, 0) };
+        if posted == 0 {
+            self.repaint.cancel();
         }
     }
 
@@ -600,7 +633,109 @@ impl App {
             &self.ui.update,
             self.session.active,
             self.scale,
+            self.ui.view,
         );
+    }
+
+    fn client_to_logical(&self, x_px: i32, y_px: i32) -> (f32, f32) {
+        let margin = self.panel_margin_px as f32;
+        (
+            (x_px as f32 - margin) / self.scale,
+            (y_px as f32 - margin) / self.scale,
+        )
+    }
+
+    /// Render the current UI into the cached card buffer, compose the shadow +
+    /// anti-aliased rounded card into the layered bitmap and push it with
+    /// `UpdateLayeredWindow`. Bitmaps are only reallocated when the card size
+    /// or DPI scale changes; the shadow underlay (owned by `App`) is reused
+    /// across hide/show unless its size, DPI, margin or light/dark mode changes.
+    ///
+    /// `force` allows the synchronous pre-show submit while the panel window is
+    /// still hidden; normal repaint messages only present when it is visible.
+    fn present_panel(&mut self, window_pos: Option<(i32, i32)>, force: bool) {
+        if self.panel_hwnd.is_null() || (!force && !self.panel_visible()) {
+            return;
+        }
+        let scale = self.scale;
+        let card_w = (WINDOW_WIDTH * scale).round() as i32;
+        let card_h = (WINDOW_HEIGHT * scale).round() as i32;
+        let margin = shadow_margin_px(scale);
+        let need_new = match &self.surface {
+            Some(surface) => {
+                surface.card_w != card_w
+                    || surface.card_h != card_h
+                    || surface.margin != margin
+                    || (surface.scale - scale).abs() > 1e-6
+            }
+            None => true,
+        };
+        if need_new {
+            self.surface = PanelSurface::new(card_w, card_h, scale);
+        }
+        let Some(mut surface) = self.surface.take() else {
+            return;
+        };
+        let dark = Palette::for_mode(self.config.appearance_mode).is_dark;
+        let shadow_key = ShadowCacheKey::new(
+            surface.win_w,
+            surface.win_h,
+            surface.scale,
+            surface.margin,
+            dark,
+        );
+        self.shadow.ensure(shadow_key);
+        render::render_panel(self, &mut surface.card, surface.card_w, surface.card_h);
+        render::render_layered(
+            self,
+            &surface.card,
+            surface.card_w,
+            surface.card_h,
+            self.shadow.pixels(),
+            surface.layer_bits,
+            surface.win_w,
+            surface.win_h,
+            surface.margin,
+        );
+        let (win_x, win_y) = if let Some(pos) = window_pos {
+            pos
+        } else {
+            let mut rect: RECT = unsafe { zeroed() };
+            unsafe {
+                GetWindowRect(self.panel_hwnd, &mut rect);
+            }
+            (rect.left, rect.top)
+        };
+        let screen_dc = unsafe { GetDC(null_mut()) };
+        if !screen_dc.is_null() {
+            let dst = POINT { x: win_x, y: win_y };
+            let size = SIZE {
+                cx: surface.win_w,
+                cy: surface.win_h,
+            };
+            let src = POINT { x: 0, y: 0 };
+            let blend = BLENDFUNCTION {
+                BlendOp: AC_SRC_OVER as u8,
+                BlendFlags: 0,
+                SourceConstantAlpha: 255,
+                AlphaFormat: AC_SRC_ALPHA as u8,
+            };
+            unsafe {
+                UpdateLayeredWindow(
+                    self.panel_hwnd,
+                    screen_dc,
+                    &dst,
+                    &size,
+                    surface.layer_dc,
+                    &src,
+                    0,
+                    &blend,
+                    ULW_ALPHA,
+                );
+                ReleaseDC(null_mut(), screen_dc);
+            }
+        }
+        self.surface = Some(surface);
     }
 
     /// Re-derive the active theme display name after a failed operation rolled
@@ -897,6 +1032,7 @@ impl App {
 
     fn cleanup(&mut self) {
         self.stop_timers();
+        stop_tray_retry_timer(self);
         unsafe {
             if self.tray_added {
                 let mut nid: NOTIFYICONDATAW = zeroed();
@@ -923,7 +1059,7 @@ impl App {
                 let _ = join.join();
             }
         }
-        self.backbuffer = None;
+        self.surface = None;
         if let Some(icon) = self.app_icon_fallback.take() {
             destroy_icon(icon);
         }
@@ -947,12 +1083,12 @@ impl App {
 
 struct PanelPlacement {
     panel_hwnd: HWND,
-    region: HRGN,
     x: i32,
     y: i32,
     w: i32,
     h: i32,
     scale: f32,
+    margin: i32,
 }
 
 fn compute_placement(host_hwnd: HWND, panel_hwnd: HWND) -> PanelPlacement {
@@ -988,46 +1124,31 @@ fn compute_placement(host_hwnd: HWND, panel_hwnd: HWND) -> PanelPlacement {
         dpi_x = unsafe { GetDpiForSystem() }.max(96);
     }
     let scale = (dpi_x as f32 / 96.0).clamp(0.75, 3.0);
-    let w = (WINDOW_WIDTH * scale).round() as i32;
-    let h = (WINDOW_HEIGHT * scale).round() as i32;
     let work = info.rcWork;
-    let mut x = if hr == 0 && icon_rect.right > icon_rect.left {
-        icon_rect.right - w
-    } else {
-        cursor_pt.x - w
-    };
-    let mut y = if hr == 0 && icon_rect.right > icon_rect.left {
-        icon_rect.top - h - 8
-    } else {
-        cursor_pt.y - h - 8
-    };
-    let min_x = work.left + 8;
-    let max_x = (work.right - w - 8).max(min_x);
-    let min_y = work.top + 8;
-    let max_y = (work.bottom - h - 8).max(min_y);
-    x = x.clamp(min_x, max_x);
-    y = y.clamp(min_y, max_y);
-    // Rounded window region (24 logical radius).
-    let radius = (48.0 * scale).round() as i32;
-    let region = unsafe { CreateRoundRectRgn(0, 0, w + 1, h + 1, radius.max(4), radius.max(4)) };
+    let has_icon = hr == 0 && icon_rect.right > icon_rect.left;
+    let geometry: PanelGeometry = panel_geometry_for(
+        if has_icon {
+            Some((icon_rect.left, icon_rect.top, icon_rect.right, icon_rect.bottom))
+        } else {
+            None
+        },
+        (cursor_pt.x, cursor_pt.y),
+        (work.left, work.top, work.right, work.bottom),
+        scale,
+    );
     PanelPlacement {
         panel_hwnd,
-        region,
-        x,
-        y,
-        w,
-        h,
+        x: geometry.win_x,
+        y: geometry.win_y,
+        w: geometry.win_w,
+        h: geometry.win_h,
         scale,
+        margin: geometry.margin,
     }
 }
 
 fn apply_placement(placement: &PanelPlacement) {
     unsafe {
-        if !placement.region.is_null() {
-            if SetWindowRgn(placement.panel_hwnd, placement.region, 1) == 0 {
-                DeleteObject(placement.region);
-            }
-        }
         if !placement.panel_hwnd.is_null() {
             SetWindowPos(
                 placement.panel_hwnd,
@@ -1043,19 +1164,12 @@ fn apply_placement(placement: &PanelPlacement) {
 }
 
 fn update_tray_icon(cell: &RefCell<App>) {
-    let (size, dark_taskbar, active) = {
+    let (size, active) = {
         let app = cell.borrow();
         let sm = unsafe { GetSystemMetrics(SM_CXSMICON) };
-        let size = if sm >= 25 {
-            32
-        } else if sm >= 20 {
-            24
-        } else {
-            16
-        };
-        (size, !system_uses_light_theme(), app.session.active)
+        (tray_icon_size_for_metric(sm), app.session.active)
     };
-    let new_icon = render_tray_icon(active, size, dark_taskbar);
+    let new_icon = render_tray_icon(active, size);
     if new_icon.is_null() {
         return;
     }
@@ -1080,6 +1194,71 @@ fn update_tray_icon(cell: &RefCell<App>) {
             cell.borrow_mut().tray_added = false;
             add_tray(cell);
         }
+    }
+}
+
+fn copy_wide_fixed(dst: &mut [u16], src: &str) {
+    let max = dst.len().saturating_sub(1);
+    for (slot, unit) in dst
+        .iter_mut()
+        .take(max)
+        .zip(src.encode_utf16().take(max))
+    {
+        *slot = unit;
+    }
+    if let Some(last) = dst.last_mut() {
+        *last = 0;
+    }
+}
+
+fn maybe_show_tray_hint(cell: &RefCell<App>) {
+    let (should_show, host_hwnd, lang) = {
+        let app = cell.borrow();
+        (
+            should_show_tray_hint(app.tray_added, app.config.tray_hint_shown),
+            app.host_hwnd,
+            app.config.language,
+        )
+    };
+    if !should_show || host_hwnd.is_null() {
+        return;
+    }
+    let mut nid: NOTIFYICONDATAW = unsafe { zeroed() };
+    nid.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
+    nid.hWnd = host_hwnd;
+    nid.uID = TRAY_ID;
+    nid.uFlags = NIF_INFO;
+    nid.dwInfoFlags = NIIF_INFO;
+    copy_wide_fixed(&mut nid.szInfoTitle, tr(lang, "tray.hint.title"));
+    copy_wide_fixed(&mut nid.szInfo, tr(lang, "tray.hint.body"));
+    let ok = unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) };
+    if ok != 0 {
+        let mut app = cell.borrow_mut();
+        app.config.tray_hint_shown = true;
+        app.save_config();
+    }
+}
+
+fn stop_tray_retry_timer(app: &mut App) {
+    if app.tray_retry_timer_active && !app.host_hwnd.is_null() {
+        unsafe {
+            KillTimer(app.host_hwnd, TRAY_RETRY_TIMER_ID);
+        }
+    }
+    app.tray_retry_timer_active = false;
+}
+
+fn schedule_tray_retry(cell: &RefCell<App>) {
+    let mut app = cell.borrow_mut();
+    if app.tray_added
+        || app.tray_retry_timer_active
+        || app.host_hwnd.is_null()
+        || !app.tray_retry.can_schedule()
+    {
+        return;
+    }
+    if unsafe { SetTimer(app.host_hwnd, TRAY_RETRY_TIMER_ID, TRAY_RETRY_INTERVAL_MS, None) } != 0 {
+        app.tray_retry_timer_active = true;
     }
 }
 
@@ -1111,11 +1290,24 @@ fn add_tray(cell: &RefCell<App>) {
     }
     let ok = unsafe { Shell_NotifyIconW(NIM_ADD, &nid) };
     if ok != 0 {
-        cell.borrow_mut().tray_added = true;
+        {
+            let mut app = cell.borrow_mut();
+            app.tray_added = true;
+            app.tray_retry.reset();
+            stop_tray_retry_timer(&mut app);
+        }
+        maybe_show_tray_hint(cell);
+    } else {
+        schedule_tray_retry(cell);
     }
 }
 
 fn re_add_tray(cell: &RefCell<App>) {
+    {
+        let mut app = cell.borrow_mut();
+        stop_tray_retry_timer(&mut app);
+        app.tray_retry.reset();
+    }
     let old = {
         let mut app = cell.borrow_mut();
         app.tray_added = false;
@@ -1143,6 +1335,7 @@ fn show_panel(cell: &RefCell<App>) {
     {
         let mut app = cell.borrow_mut();
         app.scale = placement.scale;
+        app.panel_margin_px = placement.margin;
         app.refresh_text_metrics();
         app.blur_guard_until = Some(Instant::now() + Duration::from_millis(200));
         app.last_auto_hide_at = None;
@@ -1150,20 +1343,12 @@ fn show_panel(cell: &RefCell<App>) {
     apply_placement(&placement);
     let panel_hwnd = placement.panel_hwnd;
     disable_dwm_transitions(panel_hwnd);
-    // Pre-render the complete first frame into the back buffer before showing
-    // the window so ShowWindow presents it instantly with no animation or
-    // first-frame flicker.
+    // Submit the current bitmap synchronously before showing the window so the
+    // first visible frame is never the stale layered bitmap the system retains
+    // from the previous show (or empty on first creation).
     {
         let mut app = cell.borrow_mut();
-        let w = (WINDOW_WIDTH * app.scale).round() as i32;
-        let h = (WINDOW_HEIGHT * app.scale).round() as i32;
-        let screen_dc = unsafe { GetDC(panel_hwnd) };
-        if !screen_dc.is_null() {
-            let _ = ensure_backbuffer(&mut app, screen_dc, w, h);
-            unsafe {
-                ReleaseDC(panel_hwnd, screen_dc);
-            }
-        }
+        app.present_panel(Some((placement.x, placement.y)), true);
     }
     unsafe {
         ShowWindow(panel_hwnd, SW_SHOW);
@@ -1174,6 +1359,7 @@ fn show_panel(cell: &RefCell<App>) {
         let mut app = cell.borrow_mut();
         app.start_tick_timer();
         app.sync_animation_timer();
+        app.invalidate();
     }
     update_tray_icon(cell);
 }
@@ -1191,7 +1377,7 @@ fn hide_panel(cell: &RefCell<App>, auto: bool) {
         app.ui.toast = None;
         app.toast_until = None;
         app.ui.banner_error = None;
-        app.backbuffer = None;
+        app.surface = None;
         app.preview = None;
         app.wait_anim = None;
         app.tiles.clear();
@@ -1529,11 +1715,12 @@ fn execute_click(cell: &RefCell<App>, hit: Hit) {
                 app.set_toast(tr(lang, "toast.sizeReset").to_string());
             }
         }
-        Hit::FooterQuit => quit_app(cell),
+        Hit::SettingsQuit => quit_app(cell),
         Hit::FooterUpdate => trigger_update_action(cell),
         Hit::FooterSettings => {
             let mut app = cell.borrow_mut();
             app.ui.toggle_settings();
+            app.refresh_text_metrics();
             app.sync_animation_timer();
             app.invalidate();
         }
@@ -1601,38 +1788,55 @@ fn execute_click(cell: &RefCell<App>, hit: Hit) {
 }
 
 fn on_dpi_changed(cell: &RefCell<App>, dpi: u32) {
-    let (panel_hwnd, region, w, h) = {
+    let (panel_hwnd, new_x, new_y, new_w, new_h, visible) = {
         let mut app = cell.borrow_mut();
-        app.scale = (dpi.max(96) as f32 / 96.0).clamp(0.75, 3.0);
-        let w = (WINDOW_WIDTH * app.scale).round() as i32;
-        let h = (WINDOW_HEIGHT * app.scale).round() as i32;
-        let radius = (48.0 * app.scale).round() as i32;
-        let region =
-            unsafe { CreateRoundRectRgn(0, 0, w + 1, h + 1, radius.max(4), radius.max(4)) };
-        (app.panel_hwnd, region, w, h)
-    };
-    unsafe {
-        if !region.is_null() {
-            if SetWindowRgn(panel_hwnd, region, 1) == 0 {
-                DeleteObject(region);
+        let new_scale = (dpi.max(96) as f32 / 96.0).clamp(0.75, 3.0);
+        let old_margin = app.panel_margin_px;
+        let mut old_rect: RECT = unsafe { zeroed() };
+        if !app.panel_hwnd.is_null() {
+            unsafe {
+                GetWindowRect(app.panel_hwnd, &mut old_rect);
             }
         }
+        let card_x = old_rect.left + old_margin;
+        let card_y = old_rect.top + old_margin;
+        app.scale = new_scale;
+        let card_w = (WINDOW_WIDTH * new_scale).round() as i32;
+        let card_h = (WINDOW_HEIGHT * new_scale).round() as i32;
+        let new_margin = shadow_margin_px(new_scale);
+        app.panel_margin_px = new_margin;
+        let visible = app.panel_visible();
+        (
+            app.panel_hwnd,
+            card_x - new_margin,
+            card_y - new_margin,
+            card_w + new_margin * 2,
+            card_h + new_margin * 2,
+            visible,
+        )
+    };
+    unsafe {
         if !panel_hwnd.is_null() {
             SetWindowPos(
                 panel_hwnd,
                 HWND_TOPMOST,
-                0,
-                0,
-                w,
-                h,
-                SWP_NOMOVE | SWP_NOACTIVATE,
+                new_x,
+                new_y,
+                new_w,
+                new_h,
+                SWP_NOACTIVATE,
             );
         }
     }
-    let mut app = cell.borrow_mut();
-    app.refresh_text_metrics();
-    app.backbuffer = None;
-    app.invalidate();
+    {
+        let mut app = cell.borrow_mut();
+        app.refresh_text_metrics();
+        app.surface = None;
+        if visible {
+            app.invalidate();
+        }
+    }
+    update_tray_icon(cell);
 }
 
 fn drain_events(cell: &RefCell<App>) {
@@ -1791,7 +1995,7 @@ fn drain_events(cell: &RefCell<App>) {
             }
         }
     }
-    cell.borrow().invalidate();
+    cell.borrow_mut().invalidate();
 }
 
 fn quit_app(cell: &RefCell<App>) {
@@ -1924,6 +2128,23 @@ unsafe extern "system" fn host_wndproc(
                     return DefWindowProcW(hwnd, msg, wparam, lparam);
                 };
                 app.on_animation_timer();
+            } else if wparam == TRAY_RETRY_TIMER_ID {
+                let (try_now, exhausted) = {
+                    let Ok(mut app) = cell.try_borrow_mut() else {
+                        return DefWindowProcW(hwnd, msg, wparam, lparam);
+                    };
+                    let try_now = app.tray_retry.on_timer_tick();
+                    (try_now, !app.tray_retry.can_schedule())
+                };
+                if try_now {
+                    add_tray(cell);
+                }
+                if exhausted || !try_now {
+                    let mut app = cell.borrow_mut();
+                    if !app.tray_added {
+                        stop_tray_retry_timer(&mut app);
+                    }
+                }
             }
             0
         }
@@ -1960,6 +2181,17 @@ unsafe extern "system" fn panel_wndproc(
     let Some(cell) = app_cell() else {
         return DefWindowProcW(hwnd, msg, wparam, lparam);
     };
+    if msg == WM_APP_PRESENT {
+        let Ok(mut app) = cell.try_borrow_mut() else {
+            unsafe {
+                PostMessageW(hwnd, msg, wparam, lparam);
+            }
+            return 0;
+        };
+        app.repaint.clear();
+        app.present_panel(None, false);
+        return 0;
+    }
     if cell.try_borrow_mut().is_err() {
         return DefWindowProcW(hwnd, msg, wparam, lparam);
     }
@@ -1967,23 +2199,15 @@ unsafe extern "system" fn panel_wndproc(
         WM_ERASEBKGND => 1,
         WM_PAINT => {
             let mut ps: PAINTSTRUCT = unsafe { zeroed() };
-            let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
-            let (painted, w, h) = {
+            let _hdc = unsafe { BeginPaint(hwnd, &mut ps) };
+            {
                 let Ok(mut app) = cell.try_borrow_mut() else {
                     unsafe {
                         EndPaint(hwnd, &ps);
                     }
                     return 0;
                 };
-                let w = (WINDOW_WIDTH * app.scale).round() as i32;
-                let h = (WINDOW_HEIGHT * app.scale).round() as i32;
-                let painted = ensure_backbuffer(&mut app, hdc, w, h);
-                (painted, w, h)
-            };
-            if let Some(bb_hdc) = painted {
-                unsafe {
-                    BitBlt(hdc, 0, 0, w, h, bb_hdc, 0, 0, SRCCOPY);
-                }
+                app.present_panel(None, false);
             }
             unsafe {
                 EndPaint(hwnd, &ps);
@@ -2006,20 +2230,33 @@ unsafe extern "system" fn panel_wndproc(
             let Ok(mut app) = cell.try_borrow_mut() else {
                 return DefWindowProcW(hwnd, msg, wparam, lparam);
             };
-            let x = (lparam & 0xFFFF) as i16 as f32 / app.scale;
-            let y = ((lparam >> 16) & 0xFFFF) as i16 as f32 / app.scale;
+            let (x, y) = app.client_to_logical(
+                (lparam & 0xFFFF) as i16 as i32,
+                ((lparam >> 16) & 0xFFFF) as i16 as i32,
+            );
             app.on_mouse_move(x, y);
             0
         }
         WM_LBUTTONDOWN => {
-            let capture = {
+            let (capture, outside_card) = {
                 let Ok(mut app) = cell.try_borrow_mut() else {
                     return DefWindowProcW(hwnd, msg, wparam, lparam);
                 };
-                let x = (lparam & 0xFFFF) as i16 as f32 / app.scale;
-                let y = ((lparam >> 16) & 0xFFFF) as i16 as f32 / app.scale;
-                app.on_mouse_down(x, y)
+                let (x, y) = app.client_to_logical(
+                    (lparam & 0xFFFF) as i16 as i32,
+                    ((lparam >> 16) & 0xFFFF) as i16 as i32,
+                );
+                let outside = x < 0.0 || x > WINDOW_WIDTH || y < 0.0 || y > WINDOW_HEIGHT;
+                if outside {
+                    (false, true)
+                } else {
+                    (app.on_mouse_down(x, y), false)
+                }
             };
+            if outside_card {
+                hide_panel(cell, true);
+                return 0;
+            }
             if capture {
                 unsafe {
                     SetCapture(hwnd);
@@ -2032,8 +2269,10 @@ unsafe extern "system" fn panel_wndproc(
                 let Ok(mut app) = cell.try_borrow_mut() else {
                     return DefWindowProcW(hwnd, msg, wparam, lparam);
                 };
-                let x = (lparam & 0xFFFF) as i16 as f32 / app.scale;
-                let y = ((lparam >> 16) & 0xFFFF) as i16 as f32 / app.scale;
+                let (x, y) = app.client_to_logical(
+                    (lparam & 0xFFFF) as i16 as i32,
+                    ((lparam >> 16) & 0xFFFF) as i16 as i32,
+                );
                 app.on_mouse_up(x, y)
             };
             match action {
@@ -2096,7 +2335,7 @@ fn register_classes(hinstance: HINSTANCE, app_icon: HICON) -> bool {
         }
         let panel = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
-            style: CS_DROPSHADOW,
+            style: 0,
             lpfnWndProc: Some(panel_wndproc),
             cbClsExtra: 0,
             cbWndExtra: 0,
@@ -2162,7 +2401,7 @@ pub fn run() {
     let panel_title = wide("Paw Cursor");
     let panel_hwnd = unsafe {
         CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED,
             panel_class.as_ptr(),
             panel_title.as_ptr(),
             WS_POPUP,

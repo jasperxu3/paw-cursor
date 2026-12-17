@@ -84,6 +84,7 @@ public enum CopyKey: String, CaseIterable, Sendable {
     case footerQuit
     case footerUpdateTip
     case footerSettingsLabel
+    case footerBackLabel
     case footerSettingsOpen
     case footerSettingsBack
     // Context menu
@@ -97,6 +98,34 @@ public enum CopyKey: String, CaseIterable, Sendable {
     case updateFound
     case updateOpened
     case updateFailed
+}
+
+/// Presentation of the footer Settings button: gear + Settings on the main
+/// page, left chevron + Back on the settings page, sharing the same active
+/// style.
+public struct FooterSettingsPresentation: Equatable, Sendable {
+    public let isActive: Bool
+    public let labelKey: CopyKey
+    public let helpKey: CopyKey
+    public let iconSystemName: String
+
+    public init(isSettingsView: Bool) {
+        if isSettingsView {
+            isActive = true
+            labelKey = .footerBackLabel
+            helpKey = .footerSettingsBack
+            iconSystemName = "chevron.left"
+        } else {
+            isActive = false
+            labelKey = .footerSettingsLabel
+            helpKey = .footerSettingsOpen
+            iconSystemName = "gearshape"
+        }
+    }
+
+    public func label(_ strings: AppStrings) -> String {
+        strings[labelKey]
+    }
 }
 
 /// Bilingual copy for the whole menu bar panel. Kept as a pure value type so
@@ -216,6 +245,7 @@ public struct AppStrings: Sendable {
         .footerQuit: "退出应用",
         .footerUpdateTip: "软件更新",
         .footerSettingsLabel: "设置",
+        .footerBackLabel: "返回",
         .footerSettingsOpen: "打开设置",
         .footerSettingsBack: "返回猫爪主页",
         .contextOpen: "打开小视窗",
@@ -279,6 +309,7 @@ public struct AppStrings: Sendable {
         .footerQuit: "Quit App",
         .footerUpdateTip: "Check Updates",
         .footerSettingsLabel: "Settings",
+        .footerBackLabel: "Back",
         .footerSettingsOpen: "Open Settings",
         .footerSettingsBack: "Back to Paw Cursor",
         .contextOpen: "Open Panel",

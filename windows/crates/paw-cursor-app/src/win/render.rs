@@ -5,12 +5,12 @@ use super::{App, APP_ICON_48};
 use crate::palette::{rgba, Palette};
 use crate::ui::{
     error_banner_layout, footer_layout_for, format_popper, header_layout_for, main_layout_for,
-    settings_layout_for, size_reset_label, slider_x_for_pt, update_button_label, Rect, UpdateUi,
-    View, FOOTER_SETTINGS_ICON, FOOTER_SETTINGS_PAD_X, FOOTER_SETTINGS_TEXT_X, RESTORE_PAD_RIGHT,
+    footer_settings_label_key, panel_corner_coverage, panel_corner_radius_px, settings_layout_for,
+    size_reset_label, slider_x_for_pt, update_button_label, Rect, UpdateUi, View,
+    FOOTER_SETTINGS_ICON, FOOTER_SETTINGS_PAD_X, FOOTER_SETTINGS_TEXT_X, RESTORE_PAD_RIGHT,
     RESTORE_TEXT_X,
 };
 use paw_cursor_core::{theme_display_name, tr, Language};
-use windows_sys::Win32::Graphics::Gdi::HDC;
 
 fn palette(app: &App) -> Palette {
     Palette::for_mode(app.config.appearance_mode)
@@ -34,8 +34,9 @@ fn mono_font() -> &'static str {
     "Consolas"
 }
 
-pub fn render_panel(app: &App, hdc: HDC, width_px: i32, height_px: i32) {
-    let Some(painter) = Painter::from_hdc(hdc, app.scale) else {
+pub fn render_panel(app: &App, pixels: &mut [u8], width_px: i32, height_px: i32) {
+    let Some(painter) = Painter::from_pixels(width_px, height_px, pixels, app.scale, 0.0, 0.0)
+    else {
         return;
     };
     let pal = palette(app);
@@ -54,7 +55,147 @@ pub fn render_panel(app: &App, hdc: HDC, width_px: i32, height_px: i32) {
     draw_footer(app, &painter, &pal, lang, font);
     draw_error_banner(app, &painter, &pal, lang, font);
     draw_toast(app, &painter, &pal, lang, font);
-    let _ = (width_px, height_px);
+}
+
+/// Compose the soft shadow and the anti-aliased rounded card into the
+/// premultiplied BGRA layered-window bitmap.
+pub fn render_layered(
+    app: &App,
+    card: &[u8],
+    card_w: i32,
+    card_h: i32,
+    shadow: &[u8],
+    layer_bits: *mut u8,
+    win_w: i32,
+    win_h: i32,
+    margin: i32,
+) {
+    if layer_bits.is_null() || win_w <= 0 || win_h <= 0 {
+        return;
+    }
+    let byte_len = win_w as usize * win_h as usize * 4;
+    let layer_slice = unsafe { std::slice::from_raw_parts_mut(layer_bits, byte_len) };
+    if shadow.len() == byte_len {
+        layer_slice.copy_from_slice(shadow);
+    } else {
+        layer_slice.fill(0);
+    }
+    composite_card(
+        card,
+        card_w,
+        card_h,
+        layer_bits,
+        win_w,
+        margin,
+        panel_corner_radius_px(app.scale),
+    );
+}
+
+fn copy_span_opaque(src: &[u8], dst: *mut u8) {
+    if src.is_empty() {
+        return;
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(src.as_ptr(), dst, src.len());
+        let out = std::slice::from_raw_parts_mut(dst, src.len());
+        for px in out.chunks_exact_mut(4) {
+            px[3] = 255;
+        }
+    }
+}
+
+fn blend_card_pixel(src: &[u8], dst: *mut u8, coverage: f32) {
+    if coverage <= 0.0 {
+        return;
+    }
+    let out = unsafe { std::slice::from_raw_parts_mut(dst, 4) };
+    if coverage >= 0.999_999 {
+        out[0] = src[0];
+        out[1] = src[1];
+        out[2] = src[2];
+        out[3] = 255;
+        return;
+    }
+    let inv = 1.0 - coverage;
+    for channel in 0..3 {
+        out[channel] = (src[channel] as f32 * coverage + out[channel] as f32 * inv)
+            .round()
+            .clamp(0.0, 255.0) as u8;
+    }
+    out[3] = (255.0 * coverage + out[3] as f32 * inv)
+        .round()
+        .clamp(0.0, 255.0) as u8;
+}
+
+fn composite_card(
+    card: &[u8],
+    card_w: i32,
+    card_h: i32,
+    dst: *mut u8,
+    win_w: i32,
+    margin: i32,
+    radius_px: f32,
+) {
+    if card.is_empty() || card_w <= 0 || card_h <= 0 || dst.is_null() {
+        return;
+    }
+    let cw = card_w as usize;
+    let ch = card_h as usize;
+    if card.len() < cw * ch * 4 {
+        return;
+    }
+    let stride = win_w as usize * 4;
+    let margin = margin.max(0) as usize;
+    let radius = radius_px.max(0.0);
+    let corner_px = radius.ceil().max(0.0) as usize;
+    let card_wf = card_w as f32;
+    let card_hf = card_h as f32;
+    for y in 0..ch {
+        let src_row = &card[y * cw * 4..(y + 1) * cw * 4];
+        let dst_row = unsafe { dst.add((y + margin) * stride + margin * 4) };
+        let yf = y as f32 + 0.5;
+        let corner_band = yf < radius || yf > card_hf - radius;
+        if !corner_band {
+            copy_span_opaque(src_row, dst_row);
+            continue;
+        }
+        let left_end = corner_px.min(cw);
+        let right_start = cw.saturating_sub(corner_px).max(left_end);
+        if left_end < right_start {
+            copy_span_opaque(
+                &src_row[left_end * 4..right_start * 4],
+                unsafe { dst_row.add(left_end * 4) },
+            );
+        }
+        for x in 0..left_end {
+            let cov = panel_corner_coverage(
+                x as f32 + 0.5,
+                yf,
+                card_wf,
+                card_hf,
+                radius,
+            );
+            blend_card_pixel(
+                &src_row[x * 4..x * 4 + 4],
+                unsafe { dst_row.add(x * 4) },
+                cov,
+            );
+        }
+        for x in right_start..cw {
+            let cov = panel_corner_coverage(
+                x as f32 + 0.5,
+                yf,
+                card_wf,
+                card_hf,
+                radius,
+            );
+            blend_card_pixel(
+                &src_row[x * 4..x * 4 + 4],
+                unsafe { dst_row.add(x * 4) },
+                cov,
+            );
+        }
+    }
 }
 
 fn draw_header(app: &App, p: &Painter, pal: &Palette, lang: Language, font: &str, d_font: &str) {
@@ -465,10 +606,6 @@ fn draw_footer(app: &App, p: &Painter, pal: &Palette, lang: Language, font: &str
     p.fill_rect(f.rect.x, f.rect.y, f.rect.w, f.rect.h, pal.footer);
     p.line(f.rect.x, f.rect.y + 0.5, f.rect.right(), f.rect.y + 0.5, pal.border, 1.0);
 
-    let quit_hover = app.hover == crate::ui::Hit::FooterQuit;
-    let quit_color = if quit_hover { pal.text2 } else { pal.text3 };
-    p.text(tr(lang, "foot.quit"), f.quit.x, f.quit.y, f.quit.w, f.quit.h, 10.5, quit_color, false, Align::Center, font);
-
     // Update icon button: rendered only when a newer version is available.
     if let Some(u) = f.update {
         let u_hover = app.hover == crate::ui::Hit::FooterUpdate;
@@ -516,21 +653,27 @@ fn draw_footer(app: &App, p: &Painter, pal: &Palette, lang: Language, font: &str
     p.stroke_round_rect(s.x, s.y, s.w, s.h, 9.0, border, 1.0);
     let gx = s.x + FOOTER_SETTINGS_PAD_X + FOOTER_SETTINGS_ICON / 2.0;
     let gy = s.y + s.h / 2.0;
-    p.stroke_circle(gx, gy, 3.4, fg, 1.5);
-    p.fill_circle(gx, gy, 1.2, fg);
-    for k in 0..8 {
-        let a = k as f32 * std::f32::consts::PI / 4.0;
-        p.line(
-            gx + a.cos() * 4.6,
-            gy + a.sin() * 4.6,
-            gx + a.cos() * 6.0,
-            gy + a.sin() * 6.0,
-            fg,
-            1.4,
-        );
+    if active {
+        // Small left-pointing chevron in the same 13 px icon slot.
+        p.line(gx + 2.2, gy - 4.5, gx - 2.2, gy, fg, 1.7);
+        p.line(gx - 2.2, gy, gx + 2.2, gy + 4.5, fg, 1.7);
+    } else {
+        p.stroke_circle(gx, gy, 3.4, fg, 1.5);
+        p.fill_circle(gx, gy, 1.2, fg);
+        for k in 0..8 {
+            let a = k as f32 * std::f32::consts::PI / 4.0;
+            p.line(
+                gx + a.cos() * 4.6,
+                gy + a.sin() * 4.6,
+                gx + a.cos() * 6.0,
+                gy + a.sin() * 6.0,
+                fg,
+                1.4,
+            );
+        }
     }
     p.text(
-        tr(lang, "foot.settings.label"),
+        tr(lang, footer_settings_label_key(app.ui.view)),
         s.x + FOOTER_SETTINGS_TEXT_X,
         s.y,
         (s.w - FOOTER_SETTINGS_TEXT_X - FOOTER_SETTINGS_PAD_X).max(0.0),
@@ -698,6 +841,24 @@ fn draw_settings(app: &App, p: &Painter, pal: &Palette, lang: Language, font: &s
     p.fill_round_rect(c.x, c.y, c.w, c.h, 8.0, pal.card);
     p.stroke_round_rect(c.x, c.y, c.w, c.h, 8.0, pal.border_strong, 1.0);
     p.text(tr(lang, "feedback.copy.btn"), c.x, c.y, c.w, c.h, 10.5, pal.text2, true, Align::Center, font);
+
+    // Windows-only quit button above the centered brand card, reusing the old
+    // footer quit style (subtle secondary text, slight hover lift).
+    let q = l.settings_quit;
+    let quit_hover = app.hover == crate::ui::Hit::SettingsQuit;
+    let quit_color = if quit_hover { pal.text2 } else { pal.text3 };
+    p.text(
+        tr(lang, "foot.quit"),
+        q.x,
+        q.y,
+        q.w,
+        q.h,
+        10.5,
+        quit_color,
+        false,
+        Align::Center,
+        font,
+    );
 
     // Brand signature at bottom.
     let br = l.brand;

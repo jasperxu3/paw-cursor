@@ -64,9 +64,9 @@ pub use slots::{
     SCHEME_SOURCE_VALUE, SLOT_CURSOR_TARGETS, SLOT_DEFS,
 };
 pub use state::{
-    format_run_command, op_is_current, quit_action, run_command_matches, should_restore_on_quit,
-    unquote_executable, OpGen, QuitAction, ScaleDebouncer, RUN_SUBKEY, RUN_VALUE_NAME,
-    SCALE_DEBOUNCE_MS,
+    format_run_command, op_is_current, quit_action, read_autostart_command, run_command_matches,
+    should_restore_on_quit, should_show_tray_hint, unquote_executable, update_autostart, OpGen,
+    QuitAction, ScaleDebouncer, RUN_SUBKEY, RUN_VALUE_NAME, SCALE_DEBOUNCE_MS,
 };
 pub use theme::{
     Theme, ThemeCatalog, ThemeSource, BUILTIN_ORDER, STATIC_STATES, WAIT_STATE, WINDOWS_STATES,

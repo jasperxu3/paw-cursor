@@ -12,12 +12,14 @@
 - **错误轻提示条**：换肤、改大小、还原或开机启动失败时，在视窗顶部展示可关闭的非模态提示条，不弹阻塞模态框抢焦点。
 - **4 列猫爪卡片网格**：展示全部 8 套内置猫爪（与 Mac 推荐顺序一致：`orange` 橘猫爪、`black` 黑猫爪、`calico` 三花爪、`tuxedo` 奶牛猫爪、`blue-white` 蓝白手套爪、`white` 白猫粉爪、`silver-tabby` 银虎斑爪、`siamese` 暹罗爪），以及用户自定义目录 `%LOCALAPPDATA%\PawCursor\Themes\` 下的猫爪（每次展开小视窗自动重扫）。每张卡片显示猫爪 `arrow` 缩略图与名称，选中态高亮边框与勾选角标；点击立即换上并全系统即时生效。
 - **鼠标大小滑块（`0.5× ～ 1.0×`）**：对应逻辑有效尺寸 `16 px ～ 32 px`（整数步进，默认 `1.0×`），旁显当前倍率（如 `75%`）和「复位 1.0×」按钮，下方提示「系统辅助功能指针大小会叠加」。拖动防抖约 150 ms；未选猫爪时也允许调节并持久化。
-- **底部控制栏**：
+- **底部控制栏（右上/右下按钮，左下留空）**：
   - 「开机启动」开关（写用户级 `HKCU\...\Run` 启动项，双引号包裹路径，免提权；若绿色 `.exe` 被移动，打开小视窗时自动同步路径）；
   - 「退出时保留猫爪」开关（默认开启；开启退出后 0 MB 后台且重启电脑依然保持猫爪，关闭则退出或系统注销前自动还原系统默认）；
   - 「自定义目录」入口（若不存在先自动创建 `%LOCALAPPDATA%\PawCursor\Themes\`，再打开资源管理器）；
-  - 「退出」按钮。
+  - 「设置 / ‹ 返回」按钮（主页齿轮图标 + 设置，设置页同位置切为向左 chevron + 返回/Back）；
+  - 「退出应用」按钮移到设置页最底部品牌名片上方（复用原底栏退出按钮样式；Windows 底栏左侧留空）。
 - **托盘右键菜单**：提供快捷项「打开小视窗」「还原系统默认」「退出」。
+- **托盘图标与首次通知**：内嵌橘猫爪 `arrow@10x.png`（不随所选皮肤变），按 `SM_CXSMICON`/DPI 高质量缩小并居中；启用猫爪为彩色，还原系统鼠标为去色灰（约 60% 不透明）；首次成功添加托盘图标后用 `NIM_MODIFY`+`NIF_INFO` 弹一次系统通知，`config.json` 持久化 `tray_hint_shown`（旧配置缺字段默认 `false`）。
 
 ## 2. 大概怎么做、改哪几块
 
@@ -40,12 +42,12 @@
     - 严格复用 `tools/build_assets.py`（`WINDOWS_SCHEME_ROLES`）的 17 个标准 Windows 槽位键（ASCII 大小写不敏感查找，还原保留原大小写）：`Arrow`、`Help`、`AppStarting`、`Wait`、`crosshair`、`IBeam`、`NWPen`、`No`、`SizeNS`、`SizeWE`、`SizeNWSE`、`SizeNESW`、`SizeAll`、`UpArrow`、`Hand`、`Pin`、`Person`。
     - `backup.json` 完整快照：`Scheme Source` 的存在性与 `REG_DWORD` 原值、`(Default)` 方案名，以及 17 槽位各自的「存在性 + 原值类型（`REG_SZ` / `REG_EXPAND_SZ`）+ 未展开原字符串（`RegQueryValueExW` / `RRF_NOEXPAND`）」；同时记录 CLI/GUI 共享的活跃会话元数据（`active`、`active_theme_id`、`active_theme_name`、`active_scale`、`active_gen_dir`）。
     - 写入顺序硬约束：首次换肤必须**先原子落盘 `backup.json`** → 再写新光标路径与 `Scheme Source = 0` → `SPI_SETCURSORS`。活跃会话期间换肤/缩放绝不覆写原始备份；还原时按原值类型精准写回并确认刷新成功后才清除活跃标记。
-  - **偏好与状态机**：`%LOCALAPPDATA%\PawCursor\config.json`（`selected_theme_id`、`cursor_scale` 默认 `1.0`、`keep_cursor_on_quit` 默认 `true`）原子写盘；滑块 150 ms 防抖、取消号 `op_gen` 串行化决策、退出保留决策均抽纯逻辑单测。
+  - **偏好与状态机**：`%LOCALAPPDATA%\PawCursor\config.json`（`selected_theme_id`、`cursor_scale` 默认 `1.0`、`keep_cursor_on_quit` 默认 `true`、`tray_hint_shown` 默认 `false`）原子写盘；滑块 150 ms 防抖、取消号 `op_gen` 串行化决策、退出保留决策均抽纯逻辑单测。
 - `windows/crates/paw-cursor-cli`（命令行工具 `paw-cursor-cli.exe`）：
   - 子命令：`list`、`validate <dir>`、`export <theme> [--scale <0.5..1.0>] --out <dir>`、`apply <theme> [--scale <0.5..1.0>]`、`restore`、`status`。
   - 与 GUI 共享 `backup.json` / `config.json` / `Active/` 契约；支持 CI 校验全部 8 套皮肤导出，并让用户在切片 1 完成时率先在 Windows 10/11 命令行实机试用换上、缩放与还原。
 - `windows/crates/paw-cursor-app`（Windows 托盘小应用 `PawCursor.exe`，`#![windows_subsystem = "windows"]`）：
-  - **绘制与高 DPI**：系统自带 `gdiplus.dll` 抗锯齿双缓冲绘制圆角卡片、缩略图、勾选角标与滑块，内嵌 `PerMonitorV2` 应用清单（manifest）。
+  - **绘制与高 DPI**：系统自带 `gdiplus.dll` 抗锯齿绘制圆角卡片、缩略图、勾选角标与滑块，内嵌 `PerMonitorV2` 应用清单（manifest）；小视窗外框用每像素透明的 `WS_EX_LAYERED` + `UpdateLayeredWindow`（32 位预乘 alpha DIB），保留旧 24 逻辑 px 圆角半径与 DPI 缩放规则，去掉窗口区域使角外透明像素可点穿；位图内自绘柔和下偏阴影（不改变卡片贴托盘与 `rcWork` 钳位位置，阴影底图用浮点一次算好、仅在尺寸/DPI/边距/浅深色模式变化时重算），卡片/分层位图按尺寸缓存复用避免每帧重分配；重绘统一经 `PostMessageW` 自定义消息合并后直接 `UpdateLayeredWindow`，`WM_PAINT` 仅作兜底。
   - **Win32 托盘与窗口硬约束**：
     1. 托盘宿主用不可见顶层 `WS_POPUP | WS_EX_TOOLWINDOW`（禁止 `HWND_MESSAGE`，确保接收 `TaskbarCreated` 广播）；
     2. 单实例 Named Mutex（`Local\PawCursorSingleInstance`）+ 二次启动先调用 `AllowSetForegroundWindow(existing_pid)` 再发自定义消息唤起小视窗；
@@ -53,6 +55,8 @@
     4. 失焦自动隐藏加 ~200 ms 防反跳时间窗；
     5. 弹窗定位用 `Shell_NotifyIconGetRect` + 目标屏 `MonitorFromPoint` / `GetDpiForMonitor` / `rcWork` 钳位；
     6. 禁止把 `std::fs::canonicalize()` 的 `\\?\` 路径写入注册表或 `ShellExecuteW`；`Run` 键统一双引号包裹 `"<exe_path>"`。
+       注册表 `query_string` / `query_dword` 在键不存在时返回「无值」（`Ok(None)`）而不是错误；只有 `ERROR_FILE_NOT_FOUND` 静默忽略，其他错误照旧记日志并返回错误。
+    7. 开机自启时 Explorer 可能未就绪导致 `NIM_ADD` 失败：每 2 秒重试、最多 30 次（约 60 秒），同时仍监听 `TaskbarCreated` 补加；成功后才弹首次通知。读取开机自启状态时 `Run` 键/值不存在视为未开启、不记 error 日志，真正写入失败仍记 error。
   - **后台串行换肤与并发防护**：
     - 每次换肤输出到无碰撞目录 `%LOCALAPPDATA%\PawCursor\Active\gen-<unix_ms>-<pid>-<seq>\`。
     - 所有注册表写与光标刷新（`SystemParametersInfoW(SPI_SETCURSORS, 0, NULL, 0)` 即 `fWinIni=0`，成功后再用 `SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, …, SMTO_ABORTIFHUNG)` 尽力广播，广播失败不算换肤失败；2026-12 在 GitHub Actions Windows Server 2022/2025 云端实测 `SPIF_UPDATEINIFILE` 对 `SPI_SETCURSORS` 会返回 FALSE 且 `GetLastError` 为 0，`fWinIni=0` 返回 TRUE 且光标确实生效，注册表已由程序写好；`SPI_SETCURSORS` 失败才走 `SetSystemCursor` 后备，刷新真失败时回滚注册表与 backup，保证界面状态和实际光标一致）在单一后台串行执行器按递增 `op_gen` 取消号执行；写注册表前复核 `op_gen` 未过期；还原、退出（关闭保留）及系统注销（`WM_ENDSESSION`）递增 `op_gen` 并等待在途事务结束后再执行还原。
@@ -82,6 +86,7 @@
 - **Windows 10/11 真机验收（用户试用）**：
   - 切片 1：命令行换上橘猫爪及其他皮肤、测 0.5×/0.75×/1.0×、在 150%/200% DPI 核查 `wait.ani` 与热点对齐、测重启保持与精确还原。
   - 切片 2：双击 `PawCursor.exe` 无 UAC 无黑框出现托盘图标；点击弹出 4 列 8 套猫爪小视窗清晰适配高 DPI；拖动滑块流畅不卡顿无糊边；「还原默认」「开机启动」「退出时保留猫爪」（含退出 0 MB 后台重启仍有效）与「自定义目录」放入皮肤热重载全部通过。
+  - 真机复验（YOU-188/186）：分层窗口圆角抗锯齿与自绘柔和阴影（浅/深色、100%/150%/200% DPI）、角外透明像素点穿、卡片贴托盘与 `rcWork` 钳位；彩色橘猫爪/灰色还原态托盘图标；设置页「‹ 返回」与「退出应用」新位置；首次启动托盘系统通知只弹一次；开机自启托盘重试；日志无 Run 键缺失误报。
 
 ## 5. 这次不做什么
 

@@ -385,6 +385,13 @@ fn main() {
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
 
+    // 0) Colorful orange paw (`arrow@10x.png`) embedded for the Windows tray icon.
+    let orange_paw = manifest_dir.join("../../../art/orange/arrow@10x.png");
+    println!("cargo:rerun-if-changed={}", orange_paw.display());
+    let orange_bytes = fs::read(&orange_paw).expect("read embedded orange paw");
+    fs::write(out_dir.join("orange_paw_arrow_10x.png"), &orange_bytes)
+        .expect("write embedded orange paw");
+
     // 1) Flat colorful app icon + multi-size ICO.
     let icon = render_app_icon(ICON_SOURCE_SIZE);
     let ico_bytes = encode_ico_from_rgba(&icon, ICON_SIZES).expect("encode app ico");

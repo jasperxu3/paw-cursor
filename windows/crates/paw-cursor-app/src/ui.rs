@@ -9,6 +9,122 @@ pub const BODY_HEIGHT: f32 = 466.0;
 pub const FOOTER_HEIGHT: f32 = 48.0;
 pub const WINDOW_HEIGHT: f32 = HEADER_HEIGHT + BODY_HEIGHT + FOOTER_HEIGHT;
 
+/// Outer panel corner radius (24 logical px, same as the old
+/// `CreateRoundRectRgn` ellipse diameter of 48 logical px).
+pub const PANEL_RADIUS_LOGICAL: f32 = 24.0;
+/// Transparent padding around the card that hosts the soft drop shadow.
+pub const SHADOW_MARGIN_LOGICAL: f32 = 16.0;
+/// Furthest extent of the shadow outside the card.
+pub const SHADOW_SPREAD_LOGICAL: f32 = 12.0;
+/// Slight downward offset of the shadow.
+pub const SHADOW_OFFSET_Y_LOGICAL: f32 = 2.0;
+/// Number of stacked translucent shadow layers.
+pub const SHADOW_LAYERS: usize = 12;
+/// Combined opacity of all shadow layers right at the card edge.
+pub const SHADOW_PEAK_ALPHA: f32 = 0.26;
+
+fn valid_scale(scale: f32) -> f32 {
+    if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    }
+}
+
+/// Transparent shadow margin in device pixels for a given UI scale.
+pub fn shadow_margin_px(scale: f32) -> i32 {
+    (SHADOW_MARGIN_LOGICAL * valid_scale(scale)).round().max(1.0) as i32
+}
+
+/// Panel corner radius in device pixels. Matches the previous
+/// `CreateRoundRectRgn(..., (48.0 * scale).round(), ...)` ellipse diameter,
+/// whose corner radius is half the ellipse size.
+pub fn panel_corner_radius_px(scale: f32) -> f32 {
+    let ellipse_px = (PANEL_RADIUS_LOGICAL * 2.0 * valid_scale(scale)).round();
+    (ellipse_px / 2.0).max(0.0)
+}
+
+/// Per-layer alpha so the stacked shadow layers reach `SHADOW_PEAK_ALPHA` at
+/// full overlap.
+pub fn shadow_layer_alpha() -> f32 {
+    let layers = SHADOW_LAYERS.max(1) as f32;
+    1.0 - (1.0 - SHADOW_PEAK_ALPHA).powf(1.0 / layers)
+}
+
+/// Anti-aliased coverage (0..=1) of a rounded rectangle for a pixel whose
+/// center is at `(px, py)` in card-local logical/device coordinates.
+pub fn panel_corner_coverage(px: f32, py: f32, width: f32, height: f32, radius: f32) -> f32 {
+    if width <= 0.0 || height <= 0.0 {
+        return 0.0;
+    }
+    let radius = radius.clamp(0.0, width.min(height) / 2.0);
+    let qx = (px - width / 2.0).abs() - (width / 2.0 - radius);
+    let qy = (py - height / 2.0).abs() - (height / 2.0 - radius);
+    let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
+    let signed_distance = outside + qx.max(qy).min(0.0) - radius;
+    (0.5 - signed_distance).clamp(0.0, 1.0)
+}
+
+/// Full panel geometry in device pixels: the card position is clamped to
+/// `rcWork` exactly as before, and the layered window adds the shadow margin
+/// around it without moving the visible card.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PanelGeometry {
+    pub card_x: i32,
+    pub card_y: i32,
+    pub card_w: i32,
+    pub card_h: i32,
+    pub win_x: i32,
+    pub win_y: i32,
+    pub win_w: i32,
+    pub win_h: i32,
+    pub margin: i32,
+    pub scale: f32,
+    pub radius_px: f32,
+}
+
+pub fn panel_geometry_for(
+    icon_rect: Option<(i32, i32, i32, i32)>,
+    cursor: (i32, i32),
+    work: (i32, i32, i32, i32),
+    scale: f32,
+) -> PanelGeometry {
+    let scale = valid_scale(scale);
+    let card_w = (WINDOW_WIDTH * scale).round() as i32;
+    let card_h = (WINDOW_HEIGHT * scale).round() as i32;
+    let (work_left, work_top, work_right, work_bottom) = work;
+    let mut x = if let Some((_, _, right, _)) = icon_rect {
+        right - card_w
+    } else {
+        cursor.0 - card_w
+    };
+    let mut y = if let Some((_, top, _, _)) = icon_rect {
+        top - card_h - 8
+    } else {
+        cursor.1 - card_h - 8
+    };
+    let min_x = work_left + 8;
+    let max_x = (work_right - card_w - 8).max(min_x);
+    let min_y = work_top + 8;
+    let max_y = (work_bottom - card_h - 8).max(min_y);
+    x = x.clamp(min_x, max_x);
+    y = y.clamp(min_y, max_y);
+    let margin = shadow_margin_px(scale);
+    PanelGeometry {
+        card_x: x,
+        card_y: y,
+        card_w,
+        card_h,
+        win_x: x - margin,
+        win_y: y - margin,
+        win_w: card_w + margin * 2,
+        win_h: card_h + margin * 2,
+        margin,
+        scale,
+        radius_px: panel_corner_radius_px(scale),
+    }
+}
+
 pub const BODY_PAD_X: f32 = 14.0;
 pub const BODY_PAD_TOP: f32 = 2.0;
 pub const BODY_PAD_BOTTOM: f32 = 14.0;
@@ -511,7 +627,12 @@ pub fn size_reset_label(lang: Language) -> String {
 
 // ---------------- Settings layout (scrollable, fixed viewport height) ----------------
 
-pub const SETTINGS_CONTENT_HEIGHT: f32 = 852.0;
+/// Reused inter-group spacing (card bottom -> next group/card top = 24 px).
+pub const SETTINGS_GROUP_GAP: f32 = 24.0;
+/// Windows settings-page quit button reuses the old footer quit button size.
+pub const SETTINGS_QUIT_W: f32 = 66.0;
+pub const SETTINGS_QUIT_H: f32 = 28.0;
+pub const SETTINGS_CONTENT_HEIGHT: f32 = 910.0;
 
 pub fn settings_max_scroll() -> f32 {
     (SETTINGS_CONTENT_HEIGHT - BODY_HEIGHT).max(0.0)
@@ -554,6 +675,7 @@ pub struct SettingsLayout {
     pub feedback_card: Rect,
     pub email_feedback: Rect,
     pub copy_email: Rect,
+    pub settings_quit: Rect,
     pub brand: Rect,
 }
 
@@ -622,8 +744,19 @@ pub fn settings_layout_for(scroll: f32, check_update_width: f32) -> SettingsLayo
     let email_feedback = vrect(x + 12.0, 626.0 + 56.0, fw, 29.0, scroll);
     let copy_email = vrect(x + 12.0 + fw + 6.0, 626.0 + 56.0, fw, 29.0, scroll);
 
-    // Brand block: y 740..850.
-    let brand = vrect(x, 740.0, w, 110.0, scroll);
+    // Quit button (Windows-only placement) above the centered brand card,
+    // reusing the existing 24 px inter-group gap above and below.
+    let quit_y = 722.0 + SETTINGS_GROUP_GAP;
+    let settings_quit = vrect(
+        x + (w - SETTINGS_QUIT_W) / 2.0,
+        quit_y,
+        SETTINGS_QUIT_W,
+        SETTINGS_QUIT_H,
+        scroll,
+    );
+    // Brand block: shifted down to leave room for the quit button.
+    let brand_y = quit_y + SETTINGS_QUIT_H + SETTINGS_GROUP_GAP;
+    let brand = vrect(x, brand_y, w, 110.0, scroll);
 
     SettingsLayout {
         body,
@@ -649,6 +782,7 @@ pub fn settings_layout_for(scroll: f32, check_update_width: f32) -> SettingsLayo
         feedback_card,
         email_feedback,
         copy_email,
+        settings_quit,
         brand,
     }
 }
@@ -656,7 +790,6 @@ pub fn settings_layout_for(scroll: f32, check_update_width: f32) -> SettingsLayo
 #[derive(Debug, Clone, Copy)]
 pub struct FooterLayout {
     pub rect: Rect,
-    pub quit: Rect,
     pub update: Option<Rect>,
     pub settings: Rect,
 }
@@ -744,9 +877,17 @@ pub fn footer_layout_for(show_update: bool, settings_width: f32) -> FooterLayout
     };
     FooterLayout {
         rect: Rect::new(0.0, y, WINDOW_WIDTH, FOOTER_HEIGHT),
-        quit: Rect::new(8.0, y + 10.0, 66.0, 28.0),
         update,
         settings,
+    }
+}
+
+/// Footer Settings button label key for the current view (gear + Settings on
+/// the main page, chevron + Back on the settings page).
+pub fn footer_settings_label_key(view: View) -> &'static str {
+    match view {
+        View::Main => "foot.settings.label",
+        View::Settings => "foot.settings.back.label",
     }
 }
 
@@ -761,9 +902,9 @@ pub enum Hit {
     Tile(usize),
     SizeReset,
     Slider,
-    FooterQuit,
     FooterUpdate,
     FooterSettings,
+    SettingsQuit,
     LaunchSwitch,
     KeepSwitch,
     ThemeLight,
@@ -828,9 +969,6 @@ pub fn hover_hit_with_metrics(
         return Hit::None;
     }
     let footer = footer_layout_for(ui.update_icon_visible(), metrics.footer_settings_w);
-    if footer.quit.contains(x, y) {
-        return Hit::FooterQuit;
-    }
     if let Some(update) = footer.update {
         if update.contains(x, y) {
             return Hit::FooterUpdate;
@@ -886,6 +1024,7 @@ pub fn hover_hit_with_metrics(
                 (Hit::CheckUpdate, l.check_update),
                 (Hit::EmailFeedback, l.email_feedback),
                 (Hit::CopyEmail, l.copy_email),
+                (Hit::SettingsQuit, l.settings_quit),
             ] {
                 if rect.contains(x, y) {
                     return hit;
@@ -933,8 +1072,7 @@ mod tests {
         assert_eq!(footer.rect.bottom(), WINDOW_HEIGHT);
         // Footer buttons keep a 10 px gap and independent outlined hit boxes.
         assert!((footer.settings.x - update.right() - 10.0).abs() < 0.01);
-        assert!(footer.quit.right() < update.x);
-        for rect in [header.restore, footer.quit, update, footer.settings] {
+        for rect in [header.restore, update, footer.settings] {
             assert!(rect.x >= 0.0 && rect.right() <= WINDOW_WIDTH);
             assert!(rect.y >= 0.0 && rect.bottom() <= WINDOW_HEIGHT);
         }
@@ -943,7 +1081,6 @@ mod tests {
         let hidden = footer_layout(false);
         assert!(hidden.update.is_none());
         assert_eq!(hidden.settings, footer.settings);
-        assert!(hidden.quit.right() < hidden.settings.x);
     }
 
     #[test]
@@ -985,8 +1122,23 @@ mod tests {
         assert!(top.open_dir.right() <= settings_content_x() + settings_content_w());
         assert!(top.check_update.right() <= settings_content_x() + settings_content_w());
         assert!(top.email_feedback.right() < top.copy_email.x);
+        // Windows quit moved above the brand card, centered, with the existing
+        // 24 px inter-group gap above and below.
+        assert!(
+            (top.settings_quit.x + top.settings_quit.w / 2.0
+                - (top.brand.x + top.brand.w / 2.0))
+                .abs()
+                < 0.01
+        );
+        assert!(
+            (top.settings_quit.y - top.feedback_card.bottom() - SETTINGS_GROUP_GAP).abs() < 0.01
+        );
+        assert!(
+            (top.brand.y - top.settings_quit.bottom() - SETTINGS_GROUP_GAP).abs() < 0.01
+        );
         // Brand block is reachable at max scroll.
         let bottom = settings_layout(settings_max_scroll());
+        assert!(bottom.settings_quit.y >= HEADER_HEIGHT);
         assert!(bottom.brand.bottom() <= HEADER_HEIGHT + BODY_HEIGHT + 14.0);
         let mut ui = UiState::default();
         ui.scroll_by(1000.0);
@@ -1062,7 +1214,10 @@ mod tests {
             Hit::FooterUpdate
         );
         assert_eq!(hover_hit(View::Main, footer.settings.x + 5.0, footer.settings.y + 5.0, 8, &ui), Hit::FooterSettings);
-        assert_eq!(hover_hit(View::Main, footer.quit.x + 5.0, footer.quit.y + 5.0, 8, &ui), Hit::FooterQuit);
+        // The old bottom-left quit location no longer responds on either view.
+        let old_quit = (footer.rect.x + 40.0, footer.rect.y + 24.0);
+        assert_eq!(hover_hit(View::Main, old_quit.0, old_quit.1, 8, &ui), Hit::None);
+        assert_eq!(hover_hit(View::Settings, old_quit.0, old_quit.1, 8, &ui), Hit::None);
         let main = main_layout(8, 0.0);
         let tile0 = main.tiles[0];
         assert_eq!(hover_hit(View::Main, tile0.x + 5.0, tile0.y + 5.0, 8, &ui), Hit::Tile(0));
@@ -1088,10 +1243,23 @@ mod tests {
             (Hit::CheckUpdate, lower.check_update),
             (Hit::EmailFeedback, lower.email_feedback),
             (Hit::CopyEmail, lower.copy_email),
+            (Hit::SettingsQuit, lower.settings_quit),
         ] {
             assert!(rect.y >= HEADER_HEIGHT && rect.y < HEADER_HEIGHT + BODY_HEIGHT);
             assert_eq!(hover_hit(View::Settings, rect.x + 2.0, rect.y + 2.0, 8, &scrolled), hit);
         }
+        // Settings-only quit does not trigger on the main page at the same spot
+        // (that area belongs to the main view's own controls).
+        assert_ne!(
+            hover_hit(
+                View::Main,
+                lower.settings_quit.x + 2.0,
+                lower.settings_quit.y + 2.0,
+                8,
+                &scrolled,
+            ),
+            Hit::SettingsQuit
+        );
     }
 
     #[test]
@@ -1171,7 +1339,6 @@ mod tests {
         let update = with_update.update.expect("update rect");
         assert!((with_update.settings.x - update.right() - 10.0).abs() < 0.01);
         assert!(default.settings.x > english.settings.x);
-        assert!(default.quit.right() < english.settings.x);
 
         let ui = UiState::default();
         let default_check_w = UiMetrics::default().check_update_w;
@@ -1416,5 +1583,88 @@ mod tests {
             system_session.active,
             true
         ));
+    }
+
+    #[test]
+    fn footer_settings_label_switches_between_settings_and_back() {
+        assert_eq!(footer_settings_label_key(View::Main), "foot.settings.label");
+        assert_eq!(
+            footer_settings_label_key(View::Settings),
+            "foot.settings.back.label"
+        );
+        assert_eq!(tr(Language::Zh, footer_settings_label_key(View::Main)), "设置");
+        assert_eq!(tr(Language::En, footer_settings_label_key(View::Main)), "Settings");
+        assert_eq!(tr(Language::Zh, footer_settings_label_key(View::Settings)), "返回");
+        assert_eq!(tr(Language::En, footer_settings_label_key(View::Settings)), "Back");
+        // Same prototype formula with the 13 px icon slot for both labels.
+        let zh_back = footer_settings_width(21.0);
+        let en_back = footer_settings_width(25.0);
+        assert_eq!(zh_back, 54.0);
+        assert_eq!(en_back, 58.0);
+        assert!(footer_settings_width(0.0) >= FOOTER_SETTINGS_MIN_W);
+    }
+
+    #[test]
+    fn layered_panel_geometry_keeps_card_position_and_clamps_to_work_area() {
+        let work = (0, 0, 3840, 2160);
+        let icon = Some((3700, 2100, 3740, 2130));
+        for &scale in &[1.0_f32, 1.25, 1.5, 2.0] {
+            let geo = panel_geometry_for(icon, (0, 0), work, scale);
+            assert_eq!(geo.win_x, geo.card_x - geo.margin);
+            assert_eq!(geo.win_y, geo.card_y - geo.margin);
+            assert_eq!(geo.win_w, geo.card_w + geo.margin * 2);
+            assert_eq!(geo.win_h, geo.card_h + geo.margin * 2);
+            assert_eq!(geo.card_w, (WINDOW_WIDTH * scale).round() as i32);
+            assert_eq!(geo.card_h, (WINDOW_HEIGHT * scale).round() as i32);
+            // Card stays clamped inside rcWork exactly like before.
+            assert!(geo.card_x >= work.0 + 8);
+            assert!(geo.card_x + geo.card_w <= work.2 - 8);
+            assert!(geo.card_y >= work.1 + 8);
+            assert!(geo.card_y + geo.card_h <= work.3 - 8);
+            // Shadow margin covers the full offset shadow extent.
+            let needed =
+                ((SHADOW_SPREAD_LOGICAL + SHADOW_OFFSET_Y_LOGICAL) * scale).ceil() as i32;
+            assert!(geo.margin >= needed, "scale {scale}: {} < {needed}", geo.margin);
+            // Radius follows the old 48*scale ellipse diameter (24 logical radius).
+            assert!((geo.radius_px - (48.0 * scale).round() / 2.0).abs() < 1e-4);
+        }
+        // Near the tray icon the card's right edge aligns with the icon center/edge anchor.
+        let geo = panel_geometry_for(Some((1700, 900, 1740, 930)), (0, 0), work, 1.0);
+        assert_eq!(geo.card_x, 1740 - 330);
+        assert_eq!(geo.card_y, 900 - 570 - 8);
+    }
+
+    #[test]
+    fn shadow_layers_and_rounded_corner_mask_are_soft_and_transparent_outside() {
+        let layer_alpha = shadow_layer_alpha();
+        let combined = 1.0 - (1.0 - layer_alpha).powi(SHADOW_LAYERS as i32);
+        assert!((combined - SHADOW_PEAK_ALPHA).abs() < 1e-4);
+        assert!(layer_alpha > 0.0 && layer_alpha < 0.05);
+
+        let (w, h) = (WINDOW_WIDTH, WINDOW_HEIGHT);
+        let r = PANEL_RADIUS_LOGICAL;
+        // Extreme corner is fully transparent.
+        assert_eq!(panel_corner_coverage(0.5, 0.5, w, h, r), 0.0);
+        // Straight edges and interior are fully covered.
+        assert_eq!(panel_corner_coverage(1.0, 300.0, w, h, r), 1.0);
+        assert_eq!(panel_corner_coverage(165.0, 285.0, w, h, r), 1.0);
+        assert_eq!(panel_corner_coverage(329.0, 300.0, w, h, r), 1.0);
+        // Corner arc has anti-aliased partial coverage (no hard jaggy edge).
+        let mut partial = 0;
+        for y in 0..((r.ceil() as usize) + 1) {
+            for x in 0..((r.ceil() as usize) + 1) {
+                let cov = panel_corner_coverage(
+                    x as f32 + 0.5,
+                    y as f32 + 0.5,
+                    w,
+                    h,
+                    r,
+                );
+                if cov > 0.0 && cov < 1.0 {
+                    partial += 1;
+                }
+            }
+        }
+        assert!(partial > 0, "expected anti-aliased corner coverage");
     }
 }

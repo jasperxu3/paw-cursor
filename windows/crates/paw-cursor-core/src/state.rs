@@ -1,8 +1,41 @@
 use crate::pathutil::strip_verbatim_prefix;
+use crate::registry::{CursorRegistry, RegStringKind};
+use crate::error::Result;
 
 pub const SCALE_DEBOUNCE_MS: u64 = 150;
 pub const RUN_SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 pub const RUN_VALUE_NAME: &str = "PawCursor";
+
+/// Read the current autostart command. A missing `Run` key or value is a
+/// normal "not enabled" state, not an error.
+pub fn read_autostart_command(registry: &dyn CursorRegistry) -> Result<Option<String>> {
+    Ok(registry
+        .query_string(RUN_SUBKEY, RUN_VALUE_NAME)?
+        .map(|value| value.value))
+}
+
+/// Enable or disable launch-at-login via the per-user `Run` value.
+pub fn update_autostart(
+    registry: &mut dyn CursorRegistry,
+    enable: bool,
+    exe_path: &str,
+) -> Result<()> {
+    if enable {
+        registry.write_string(
+            RUN_SUBKEY,
+            RUN_VALUE_NAME,
+            RegStringKind::RegSz,
+            &format_run_command(exe_path),
+        )
+    } else {
+        registry.delete_value(RUN_SUBKEY, RUN_VALUE_NAME)
+    }
+}
+
+/// Show the first-run tray hint only once, after the tray icon was added.
+pub fn should_show_tray_hint(tray_added: bool, already_shown: bool) -> bool {
+    tray_added && !already_shown
+}
 
 /// Monotonic operation generation used to serialize background cursor updates.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -232,5 +265,40 @@ mod tests {
             r"C:\Users\Cat\Other.exe",
             r"C:\Users\Cat\PawCursor.exe"
         ));
+    }
+
+    #[test]
+    fn autostart_read_treats_missing_key_or_value_as_disabled() {
+        use crate::registry::MockRegistry;
+
+        let mut registry = MockRegistry::new();
+        // Empty mock: neither the Run key nor the value exists.
+        assert_eq!(read_autostart_command(&registry).unwrap(), None);
+
+        update_autostart(&mut registry, true, r"C:\Paw\PawCursor.exe").unwrap();
+        assert_eq!(
+            read_autostart_command(&registry).unwrap().as_deref(),
+            Some(r#""C:\Paw\PawCursor.exe""#)
+        );
+
+        // Key remains but value is absent -> disabled, not an error.
+        update_autostart(&mut registry, false, "").unwrap();
+        assert_eq!(read_autostart_command(&registry).unwrap(), None);
+    }
+
+    #[test]
+    fn autostart_write_failure_still_returns_error() {
+        use crate::registry::MockRegistry;
+
+        let mut registry = MockRegistry::new();
+        registry.fail_writes = true;
+        assert!(update_autostart(&mut registry, true, r"C:\Paw\PawCursor.exe").is_err());
+    }
+
+    #[test]
+    fn tray_hint_shows_once_only_after_successful_add() {
+        assert!(!should_show_tray_hint(false, false));
+        assert!(should_show_tray_hint(true, false));
+        assert!(!should_show_tray_hint(true, true));
     }
 }

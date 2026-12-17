@@ -104,6 +104,8 @@ final class AppPreferencesAndCopyTests: XCTestCase {
         XCTAssertEqual(en[.footerUpdateTip], "Check Updates")
         XCTAssertEqual(zh[.footerSettingsLabel], "设置")
         XCTAssertEqual(en[.footerSettingsLabel], "Settings")
+        XCTAssertEqual(zh[.footerBackLabel], "返回")
+        XCTAssertEqual(en[.footerBackLabel], "Back")
         XCTAssertEqual(zh[.contextOpen], "打开小视窗")
         XCTAssertEqual(en[.contextOpen], "Open Panel")
         XCTAssertEqual(zh[.contextRestore], "还原系统鼠标")
@@ -161,5 +163,28 @@ final class AppPreferencesAndCopyTests: XCTestCase {
         XCTAssertEqual(Brand.versionDisplay, "v1.4.0")
         XCTAssertEqual(Brand.githubRepository, "jasperxu3/paw-cursor")
         XCTAssertEqual(Brand.mailtoURL.absoluteString, "mailto:jasperxu3@gmail.com?subject=Paw%20Cursor%20Feedback")
+    }
+
+    func testFooterSettingsButtonSwitchesBetweenSettingsAndBack() {
+        let zh = AppStrings(language: .zhHans)
+        let en = AppStrings(language: .en)
+
+        let main = FooterSettingsPresentation(isSettingsView: false)
+        XCTAssertFalse(main.isActive)
+        XCTAssertEqual(main.labelKey, .footerSettingsLabel)
+        XCTAssertEqual(main.helpKey, .footerSettingsOpen)
+        XCTAssertEqual(main.iconSystemName, "gearshape")
+        XCTAssertEqual(main.label(zh), "设置")
+        XCTAssertEqual(main.label(en), "Settings")
+
+        let settings = FooterSettingsPresentation(isSettingsView: true)
+        XCTAssertTrue(settings.isActive)
+        XCTAssertEqual(settings.labelKey, .footerBackLabel)
+        XCTAssertEqual(settings.helpKey, .footerSettingsBack)
+        XCTAssertEqual(settings.iconSystemName, "chevron.left")
+        XCTAssertEqual(settings.label(zh), "返回")
+        XCTAssertEqual(settings.label(en), "Back")
+        XCTAssertNotEqual(main.iconSystemName, settings.iconSystemName)
+        XCTAssertNotEqual(main.label(zh), settings.label(zh))
     }
 }

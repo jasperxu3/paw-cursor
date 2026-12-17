@@ -1541,7 +1541,8 @@ private struct SettingsFooterButton: View {
     let strings: AppStrings
     @State private var hovered = false
 
-    private var active: Bool { model.view == .settings }
+    private var presentation: FooterSettingsPresentation { model.footerSettingsPresentation }
+    private var active: Bool { presentation.isActive }
 
     private var background: Color {
         if active {
@@ -1591,10 +1592,10 @@ private struct SettingsFooterButton: View {
             model.toggleSettings()
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: "gearshape")
+                Image(systemName: presentation.iconSystemName)
                     .font(.system(size: 11.5, weight: .semibold))
                     .opacity(active || hovered ? 1 : 0.8)
-                Text(strings[.footerSettingsLabel])
+                Text(presentation.label(strings))
                     .font(AppFont.text(10.5, active ? .bold : .semibold))
                     .tracking(-0.05)
                     .lineLimit(1)
@@ -1615,8 +1616,8 @@ private struct SettingsFooterButton: View {
             y: active ? 2 : (hovered ? 2 : 1)
         )
         .onHover { hovered = $0 }
-        .help(active ? strings[.footerSettingsBack] : strings[.footerSettingsOpen])
-        .accessibilityLabel(active ? strings[.footerSettingsBack] : strings[.footerSettingsOpen])
+        .help(strings[presentation.helpKey])
+        .accessibilityLabel(strings[presentation.helpKey])
     }
 }
 

@@ -140,6 +140,8 @@ pub struct Config {
     pub language: Language,
     #[serde(default)]
     pub update_channel: UpdateChannel,
+    #[serde(default)]
+    pub tray_hint_shown: bool,
 }
 
 impl Default for Config {
@@ -151,6 +153,7 @@ impl Default for Config {
             appearance_mode: AppearanceMode::Light,
             language: Language::Zh,
             update_channel: UpdateChannel::Stable,
+            tray_hint_shown: false,
         }
     }
 }
@@ -169,6 +172,7 @@ impl Config {
             appearance_mode: self.appearance_mode,
             language: self.language,
             update_channel: self.update_channel,
+            tray_hint_shown: self.tray_hint_shown,
         }
     }
 
@@ -235,6 +239,7 @@ mod tests {
         assert_eq!(config.appearance_mode, AppearanceMode::Light);
         assert_eq!(config.language, Language::Zh);
         assert_eq!(config.update_channel, UpdateChannel::Stable);
+        assert!(!config.tray_hint_shown);
     }
 
     #[test]
@@ -315,6 +320,7 @@ mod tests {
         assert_eq!(loaded.appearance_mode, AppearanceMode::Light);
         assert_eq!(loaded.language, Language::Zh);
         assert_eq!(loaded.update_channel, UpdateChannel::Stable);
+        assert!(!loaded.tray_hint_shown);
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -372,12 +378,14 @@ mod tests {
             appearance_mode: AppearanceMode::Dark,
             language: Language::En,
             update_channel: UpdateChannel::Beta,
+            tray_hint_shown: true,
         };
         config.save(&path).unwrap();
         let raw = fs::read_to_string(&path).unwrap();
         assert!(raw.contains("\"appearance_mode\": \"dark\""));
         assert!(raw.contains("\"language\": \"en\""));
         assert!(raw.contains("\"update_channel\": \"beta\""));
+        assert!(raw.contains("\"tray_hint_shown\": true"));
         assert_eq!(Config::load(&path), config);
 
         // Unknown enum spellings never brick the whole config file.
@@ -393,6 +401,28 @@ mod tests {
         assert_eq!(loaded.appearance_mode, AppearanceMode::Light);
         assert_eq!(loaded.language, Language::Zh);
         assert_eq!(loaded.update_channel, UpdateChannel::Stable);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn tray_hint_flag_defaults_false_and_old_config_still_loads() {
+        assert!(!Config::default().tray_hint_shown);
+        let dir = temp_dir("tray-hint");
+        let path = dir.join("config.json");
+        // Old config.json written before tray_hint_shown existed.
+        fs::write(
+            &path,
+            br#"{"selected_theme_id":"orange","cursor_scale":0.75,"keep_cursor_on_quit":false,"appearance_mode":"light","language":"zh","update_channel":"stable"}"#,
+        )
+        .unwrap();
+        let legacy = Config::load(&path);
+        assert!(!legacy.tray_hint_shown);
+        assert_eq!(legacy.selected_theme_id.as_deref(), Some("orange"));
+
+        let mut config = legacy;
+        config.tray_hint_shown = true;
+        config.save(&path).unwrap();
+        assert!(Config::load(&path).tray_hint_shown);
         let _ = fs::remove_dir_all(dir);
     }
 }
