@@ -6,17 +6,18 @@ Windows 10/11 x64 的 Rust 原生实现（不依赖 Electron/WebView2/.NET，绿
 
 | 路径 | 内容 |
 |---|---|
-| `crates/paw-cursor-core` | 纯 Rust 核心库：嵌入 8 套猫爪的 12 个 Windows 状态（静态 11 种 `@5x` 约 0.22 MiB + 各皮肤自己的 24 帧 64×64 `@2x` `wait` 共约 0.75 MiB，合计约 0.99 MiB ≤ 1 MiB；帧时长与热点读各自 `paw.json` 的 `wait` 配置）、自定义 `paw.json + PNG` 目录、`0.5×～1.0×` 缩放与透明画布渲染、32-bit BGRA DIB `.cur`/`.ani` 编码与自检、17 槽位映射与防污染备份/还原、偏好配置（含外观/语言/更新通道）、8 格状态规则、双语字典、语义化版本通道比较、预览图 `alpha > 8` 光学居中与轻量解码、`.ico`/图标 DIB 编码 |
+| `crates/paw-cursor-core` | 纯 Rust 核心库：嵌入 8 套猫爪的 12 个 Windows 状态（静态 11 种 `@5x` 约 0.22 MiB + 各皮肤自己的 24 帧 64×64 `@2x` `wait` 共约 0.75 MiB，图片合计约 0.97 MiB（连同 8 份 `paw.json` 清单共约 0.99 MiB ≤ 1 MiB）；帧时长与热点读各自 `paw.json` 的 `wait` 配置）、自定义 `paw.json + PNG` 目录、`0.5×～1.0×` 缩放与透明画布渲染、32-bit BGRA DIB `.cur`/`.ani` 编码与自检、17 槽位映射与防污染备份/还原、偏好配置（含外观/语言/更新通道）、8 格状态规则、双语字典、语义化版本通道比较、预览图 `alpha > 8` 光学居中与轻量解码、`.ico`/图标 DIB 编码 |
 | `crates/paw-cursor-cli` | `paw-cursor-cli` 命令行工具（`list` / `validate` / `export` / `apply` / `restore` / `status`） |
 | `crates/paw-cursor-app` | `PawCursor.exe` 托盘小视窗（Win32 + GDI+ + 系统 WinHTTP，无 `image`/高层 `windows`/WebView2/重型 HTTP crate；`build.rs` 编译期生成纯白底扁平彩色猫爪多尺寸 `.ico`、Per-Monitor V2 清单与 `.rc` 资源） |
 | `../.github/workflows/windows-build.yml` | `windows-latest` CI：单测、依赖红线检查、Release 构建 CLI 与 `PawCursor.exe`、8 套皮肤校验导出、打包 `PawCursor-windows-x64.zip` 并硬断言 **≤ 3 MB**、上传 Artifact |
+| `../.github/workflows/windows-smoke.yml` | 云端换肤冒烟 CI（脚本在 `../.github/scripts/windows-smoke/`）：push 到 `smoke/**` 或手动触发，`windows-2022`/`windows-2025` 矩阵依次换上橘猫爪、校验 17 槽位与光标指纹变化、启动托盘应用 8 秒确认存活、还原系统鼠标并生成上传报告 |
 
 ## 桌面功能（PawCursor.exe）
 
 - **托盘图标（彩色橘猫爪）**：内嵌橘猫爪 `arrow@10x.png`，按 `GetSystemMetrics(SM_CXSMICON)`（常见 `16/20/24/32 px`）从最大图高质量缩小、按非透明像素包围盒居中且四周约留 `1 px`；启用猫爪＝彩色橘猫爪（不随所选皮肤变），系统鼠标＝同一只猫爪去色成灰并约 60% 不透明；DPI 变化或 `TaskbarCreated` 重建时按新尺寸重生成并释放旧 `HICON`。
 - **单实例与托盘宿主**：`Local\PawCursorSingleInstance` Named Mutex；二次启动调用 `AllowSetForegroundWindow(existing_pid)` 后发自定义消息唤起小视窗。宿主窗口为不可见顶层 `WS_POPUP | WS_EX_TOOLWINDOW`（非 `HWND_MESSAGE`），监听 `TaskbarCreated` 在 Explorer 重启后自动重建图标；开机自启时若 Explorer 尚未就绪导致 `NIM_ADD` 失败，会每 2 秒重试、最多 30 次（约 60 秒），成功后才弹首次托盘通知。
 - **托盘交互**：左键展开/收起；右键原生菜单「打开小视窗 / 还原系统鼠标 / 退出应用」严格配 `SetForegroundWindow` + `PostMessageW(WM_NULL)`。失焦 `WM_ACTIVATE(WA_INACTIVE)` 自动隐藏并带 ~200 ms 防反跳；按 `Esc` 收起。首次成功添加托盘图标后用 `NIM_MODIFY` + `NIF_INFO` 弹一次系统通知（中英双语，`config.json` 持久化 `tray_hint_shown`）。弹窗用 `Shell_NotifyIconGetRect` + `MonitorFromPoint` + `GetDpiForMonitor` + `rcWork` 钳位，关闭后释放预览缓存与双缓冲位图。
-- **柔白/暖炭暗色小视窗（GDI+ 抗锯齿 + 每像素透明分层窗口）**：逻辑宽 `330 px`、总高 `570 px`，主页↔设置页顶栏/中区/底栏严格锁定 0px 抖动；采用 `WS_EX_LAYERED` + `UpdateLayeredWindow` 的 32 位预乘 alpha DIB，圆角半径沿用旧 `CreateRoundRectRgn` 的 `48 × scale` 椭圆直径（即 24 逻辑 px 半径）并用 SDF 抗锯齿合成；位图内自绘 12 层柔和下偏阴影（边距 16 逻辑 px，不改变卡片可见位置，卡片仍贴托盘并钳在 `rcWork`），去掉窗口区域后角外全透明像素可点穿；阴影底图用浮点预乘 BGRA 一次算好，仅尺寸/DPI/边距/浅深色模式变化时重算，每帧仅 memcpy + 合成卡片；卡片与分层位图按尺寸/DPI 缓存复用，不在每次重绘重新分配；所有重绘经 `PostMessageW` 自定义消息合并（同一时刻最多排一条）后直接 `UpdateLayeredWindow`，`WM_PAINT` 仅作兜底。顶栏两行无 Logo + 右上还原按钮（活跃会话期间即使自定义目录被删也可点）；实时预览舞台按 `alpha > 8` 像素包围盒光学居中（保留 `link` 相对 `arrow` 真实缩小比例），支持 6 态微胶囊、系统鼠标态固定居中经典 Windows 白底黑边箭头且 6 态灰显；4×2 猫爪卡片网格；滑块跟随 Popper 气泡（`0.75× · 24 pt`）；底栏左侧留空，右下为更新图标按钮（按需显示，与设置按钮保持 `10px` 间距，带暖杏红点，hover 浮出「软件更新 / Check Updates」，点击直接打开下载页）与设置按钮（主页为齿轮「设置 / Settings」，设置页同一位置切为 `chevron.left`「返回 / Back」并沿用激活态样式）。
+- **柔白/暖炭暗色小视窗（GDI+ 抗锯齿 + 每像素透明分层窗口）**：逻辑宽 `330 px`、总高 `570 px`，主页↔设置页顶栏/中区/底栏严格锁定 0px 抖动；采用 `WS_EX_LAYERED` + `UpdateLayeredWindow` 的 32 位预乘 alpha DIB，圆角半径沿用旧 `CreateRoundRectRgn` 的 `48 × scale` 椭圆直径（即 24 逻辑 px 半径）并用 SDF 抗锯齿合成；位图内自绘 12 层柔和下偏阴影（边距 16 逻辑 px，不改变卡片可见位置，卡片仍贴托盘并钳在 `rcWork`），去掉窗口区域后角外全透明像素可点穿；阴影底图用浮点预乘 BGRA 一次算好，仅尺寸/DPI/边距/浅深色模式变化时重算，每帧仅 memcpy + 合成卡片；卡片与分层位图按尺寸/DPI 缓存复用，不在每次重绘重新分配；所有重绘经 `PostMessageW` 自定义消息合并（同一时刻最多排一条）后直接 `UpdateLayeredWindow`，`WM_PAINT` 仅作兜底。顶栏两行无 Logo + 右上还原按钮（活跃会话期间即使自定义目录被删也可点）；实时预览舞台按 `alpha > 8` 像素包围盒光学居中（保留 `link` 相对 `arrow` 真实缩小比例），支持 6 态微胶囊、系统鼠标态固定居中 Windows 四格图标且 6 态灰显；4×2 猫爪卡片网格；滑块跟随 Popper 气泡（`0.75× · 24 pt`）；底栏左侧留空，右下为更新图标按钮（按需显示，与设置按钮保持 `10px` 间距，带暖杏红点，hover 浮出「软件更新 / Check Updates」，点击直接打开下载页）与设置按钮（主页为齿轮「设置 / Settings」，设置页同一位置切为 `chevron.left`「返回 / Back」并沿用激活态样式）。
 - **设置页（固定同高、滚轮/拖动纵向滚动）**：开机自启（`HKCU\...\Run\PawCursor` 严格双引号包裹路径，打开面板时自动同步移动后的 exe 路径；读取时 Run 键或值不存在视为未开启且不记 error 日志）、退出时保留（默认开；关闭则退出/注销前还原并清空选择）、外观浅/暗、中/English 实时切换、自定义目录（先 `create_dir_all` 再打开资源管理器）、稳定版/测试版通道、问题反馈 `jasperxu3@gmail.com`（邮件/复制邮箱）、最底部居中纯白底彩色 App Logo + `Paw Cursor` + `by Meowhile` + 版本号；品牌名片上方居中为 Windows 专属「退出应用 / Quit App」次级文字按钮（复用原底栏退出样式，与上方分组和下方名片复用 24px 分组间距）。
 - **后台串行执行与并发防护**：所有 `.cur`/`.ani` 写入、注册表（光标 17 槽位 + Run 键）与 `SystemParametersInfoW(SPI_SETCURSORS, 0, NULL, 0)`（`fWinIni=0`，成功后再用 `SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, SPI_SETCURSORS, …, 1000 ms)` 尽力广播，广播失败忽略；2026-12 在 GitHub Actions Windows Server 2022/2025 云端实测 `SPIF_UPDATEINIFILE` 对 `SPI_SETCURSORS` 会返回 FALSE 且 `GetLastError` 为 0，而 `fWinIni=0` 返回 TRUE 且光标确实生效，注册表已由程序写好）都在单一后台线程按递增 `op_gen` 执行；写注册表前先对 12 个导出文件做 `LoadImageW(IMAGE_CURSOR)` 预检，失败即中止且不写注册表；`SPI_SETCURSORS` 返回 FALSE 时才改用槽位 `LoadImageW` + `SetSystemCursor(hcur, OCR_*)` 后备，所有有文件可加载的槽位成功即算刷新成功（restore 时空槽位且无系统默认文件如 IBeam/crosshair 记 warning 跳过，不算失败），只要有一个槽位失败就回滚；每次 apply/restore 与失败步骤写入 `%LOCALAPPDATA%\PawCursor\logs\paw-cursor.log`（超 256 KB 轮转为 `.1`）。写注册表前复核 `op_gen` 未过期。滑块 150 ms 防抖；切换/还原/退出立即取消待执行防抖；`WM_QUERYENDSESSION`/`WM_ENDSESSION` 在关闭保留时递增 `op_gen` 等事务结束再还原。禁用 `std::fs::canonicalize()` 的 `\\?\` 路径。
 - **自定义猫爪热加载**：每次展开小视窗重扫 `%LOCALAPPDATA%\PawCursor\Themes\`；损坏目录跳过，不影响内置 8 套与当前会话。
@@ -61,9 +62,9 @@ paw-cursor-cli.exe restore
 
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH"
-export CARGO_TARGET_DIR="$PWD/.run/windows-tray-app/target"
+export CARGO_TARGET_DIR="$PWD/.run/windows-core-cli/target"
 
-# 全 workspace 单测（核心 + CLI + App 纯 UI/布局/色板/托盘图标/重试逻辑；共 144 项）
+# 全 workspace 单测（核心 + CLI + App 纯 UI/布局/色板/托盘图标/重试逻辑；共 148 项）
 cargo test --manifest-path windows/Cargo.toml --workspace
 
 # Windows 目标静态检查（验证全部 Win32 / GDI+ / WinHTTP 代码与 windows-sys features）
@@ -83,6 +84,8 @@ GitHub Actions 流水线 `.github/workflows/windows-build.yml` 在 `push` 到 `w
 4. `paw-cursor-cli.exe validate art/placeholder`、校验并导出全部 8 套内置猫爪（`0.5` / `0.75` / `1.0` 三档）；
 5. 打包 `PawCursor-windows-x64.zip`（含 `PawCursor.exe` 与 `README.txt`），硬断言 zip **≤ 3 MB（3,145,728 字节）**；
 6. 上传 `PawCursor-windows-x64`（zip + `PawCursor.exe`）与 `paw-cursor-cli` Artifact 供真机下载。
+
+云端换肤冒烟流水线 `.github/workflows/windows-smoke.yml`（脚本在 `.github/scripts/windows-smoke/`）在 push 到 `smoke/**` 或手动 `workflow_dispatch` 时触发，`windows-2022`/`windows-2025` 矩阵依次执行：记录环境 → 换上橘猫爪 → 校验 17 槽位与光标指纹变化 → 启动 `PawCursor.exe` 8 秒确认存活 → 还原系统鼠标 → 生成并上传报告。
 
 ## Windows 10/11 真机验收清单
 

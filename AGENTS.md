@@ -14,8 +14,9 @@
 |---|---|
 | `mac/` | Mac 应用和命令行（SwiftPM 包） |
 | `tools/` | 出图脚本 |
-| `art/<猫爪名>/` | 每套猫爪的定稿源图、热点表和导出结果 |
+| `art/<猫爪名>/` | 每套猫爪的定稿源图（SVG/PNG）和热点表 `paw.json`；导出结果在 `build/<猫爪名>/`（由出图命令生成） |
 | `windows/` | Windows 版（Rust Cargo workspace，核心库 + CLI + 托盘小应用） |
+| `.github/` | CI 工作流（Windows 构建、云端换肤冒烟）与冒烟脚本 |
 | `docs/plans/`、`docs/decisions/` | 方案、已拍板的技术决定 |
 
 还没建的目录，第一个用到它的任务再建。任务书、总结、审查结论放 `.run/<任务>/`，生图候选、对比图、参考图放 `.run/assets/`；`.run/` 不进 git。
@@ -41,10 +42,10 @@ export CARGO_TARGET_DIR="$PWD/.run/windows-core-cli/target"
 
 # 核心库全量单测（跨平台）
 cargo test --manifest-path windows/Cargo.toml -p paw-cursor-core
-# 全 workspace 单测（核心库 + CLI）
+# 全 workspace 单测（核心库 + CLI + 托盘应用）
 cargo test --manifest-path windows/Cargo.toml --workspace
 # Windows 目标静态检查（验证 Win32 代码与 windows-sys features）
-cargo check --manifest-path windows/Cargo.toml --workspace --target x86_64-pc-windows-msvc
+cargo check --manifest-path windows/Cargo.toml --workspace --all-targets --target x86_64-pc-windows-msvc
 # CLI 冒烟
 cargo run --manifest-path windows/Cargo.toml -p paw-cursor-cli -- validate art/orange
 cargo run --manifest-path windows/Cargo.toml -p paw-cursor-cli -- export orange --scale 0.75 --out .run/windows-core-cli/out-orange
