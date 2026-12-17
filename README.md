@@ -4,7 +4,8 @@
 
 # Paw Cursor
 
-把整台电脑的鼠标指针换成猫爪。支持 macOS 和 Windows，8 种花色，一键还原。
+来把你的电脑指针换成小猫爪叭～
+支持macOS 和 Windows，8 种花色小猫。
 
 Turn your system cursor into a cat paw — macOS & Windows.
 
@@ -12,7 +13,7 @@ Turn your system cursor into a cat paw — macOS & Windows.
 
 ### [下载 Mac 版](https://github.com/jasperxu3/paw-cursor/releases/download/v1.4.0/PawCursor-1.4.0-mac.zip) · [下载 Windows 版](https://github.com/jasperxu3/paw-cursor/releases/download/v1.4.0/PawCursor-1.4.0-windows-x64.zip)
 
-macOS 14+ · Windows 10 / 11 x64
+macOS 14+ · Windows 11 x64
 
 </div>
 
@@ -23,7 +24,8 @@ macOS 14+ · Windows 10 / 11 x64
 - 指针大小可调，一键还原系统鼠标
 - 常驻 Mac 菜单栏 / Windows 托盘，Windows 版免管理员权限
 
-> Windows 版暂未做代码签名，首次运行出现 SmartScreen 提示时，点「更多信息 → 仍要运行」。
+> Windows 版首次运行出现 SmartScreen 提示时，点「更多信息 → 仍要运行」。
+> Mac 版暂未签名，首次打开被拦截时，到「系统设置 → 隐私与安全性」点「仍要打开」。
 
 ## 许可
 

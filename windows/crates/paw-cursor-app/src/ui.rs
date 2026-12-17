@@ -368,7 +368,7 @@ impl Rect {
     }
 }
 
-// Prototype `.restore-btn` (variant-a.html): height 28, padding 0 10px 0 8px,
+// Prototype `.restore-btn`: height 28, padding 0 10px 0 8px,
 // 11px icon, 4px gap, bold 10.5px label, right margin 14.
 pub const RESTORE_PAD_LEFT: f32 = 8.0;
 pub const RESTORE_ICON: f32 = 11.0;
@@ -801,7 +801,7 @@ pub fn error_banner_layout() -> (Rect, Rect) {
     (banner, close)
 }
 
-// Prototype `.foot-btn` (variant-a.html): height 29, min-width 29, padding
+// Prototype `.foot-btn`: height 29, min-width 29, padding
 // 0 7px, 13px icon, 4px gap, 10.5px label.
 pub const FOOTER_SETTINGS_PAD_X: f32 = 7.0;
 pub const FOOTER_SETTINGS_ICON: f32 = 13.0;
