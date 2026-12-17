@@ -1,0 +1,695 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paw Cursor · 让鼠标长出猫爪</title>
+<meta name="description" content="Paw Cursor：把整台 Mac 或 Windows 的鼠标指针换成猫爪，8 种花色随便挑，一键还原。">
+<link rel="icon" type="image/png" href="assets/app-icon.png">
+<link rel="apple-touch-icon" href="assets/app-icon.png">
+<link rel="preload" href="assets/fonts/ChillRoundGothic-Bold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/Fredoka.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/paws/orange/arrow.svg" as="image" type="image/svg+xml">
+<link rel="preload" href="assets/paws/black/arrow.svg" as="image" type="image/svg+xml">
+<link rel="preload" href="assets/paws/calico/arrow.svg" as="image" type="image/svg+xml">
+<link rel="preload" href="assets/paws/tuxedo/arrow.svg" as="image" type="image/svg+xml">
+<link rel="preload" href="assets/paws/blue-white/arrow.svg" as="image" type="image/svg+xml">
+<link rel="preload" href="assets/paws/white/arrow.svg" as="image" type="image/svg+xml">
+<link rel="preload" href="assets/paws/silver-tabby/arrow.svg" as="image" type="image/svg+xml">
+<link rel="preload" href="assets/paws/siamese/arrow.svg" as="image" type="image/svg+xml">
+<style>
+@font-face{font-family:"Chill Round";font-weight:400;font-style:normal;font-display:swap;src:url(assets/fonts/ChillRoundGothic-Regular.woff2) format("woff2")}
+@font-face{font-family:"Chill Round";font-weight:700;font-style:normal;font-display:swap;src:url(assets/fonts/ChillRoundGothic-Bold.woff2) format("woff2")}
+@font-face{font-family:"Fredoka";font-weight:500 600;font-style:normal;font-display:swap;src:url(assets/fonts/Fredoka.woff2) format("woff2")}
+@font-face{font-family:"Red Hat Text";font-weight:500 700;font-style:normal;font-display:swap;src:url(assets/fonts/RedHatText.woff2) format("woff2")}
+
+:root{
+  --bg:#FBF6EE; --bg2:#F4EBDD; --ink:#5A2A0A; --ink2:#8A5A3A;
+  --orange:#FFAB47; --deep:#EA7519; --cream:#FFE7CC;
+  --line:rgba(90,42,10,.12);
+  --out:cubic-bezier(.16,1,.3,1); --spring:cubic-bezier(.34,1.56,.64,1);
+  --body:"Red Hat Text","Chill Round","PingFang SC","Microsoft YaHei UI",sans-serif;
+  --disp:"Fredoka","Chill Round","PingFang SC","Microsoft YaHei UI",sans-serif;
+}
+html[lang^="zh"]{ --disp:"Chill Round","PingFang SC","Microsoft YaHei UI",sans-serif; --body:"Red Hat Text","Chill Round","PingFang SC","Microsoft YaHei UI",sans-serif }
+*{box-sizing:border-box;margin:0}
+html{background:var(--bg);color:var(--ink);-webkit-text-size-adjust:100%}
+body{font:500 17px/1.6 var(--body);min-height:100svh;overflow-x:hidden;-webkit-font-smoothing:antialiased}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--deep);outline-offset:3px;border-radius:inherit}
+svg.ln{position:absolute;overflow:visible;pointer-events:none;fill:none;stroke:var(--deep);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+
+.wrap{max-width:1200px;margin:0 auto;padding:0 32px}
+
+/* ---------- nav ---------- */
+.top{height:60px;display:flex;align-items:center;justify-content:space-between;gap:16px}
+.logo{display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--ink);border-radius:10px;white-space:nowrap}
+.logo .ic{width:36px;height:36px;display:block;flex:none}
+.logo .ic img{width:100%;height:100%;display:block;border-radius:22.4%}
+.logo b{font:600 21px/1 var(--disp);letter-spacing:-.01em}
+html[lang^="zh"] .logo b{font-family:"Fredoka","Chill Round",sans-serif}
+.nav-r{display:flex;align-items:center;gap:12px}
+.lang{display:flex;padding:3px;border-radius:999px;background:var(--bg2)}
+.lang button{border:0;background:none;height:30px;min-width:38px;padding:0 10px;border-radius:999px;font:600 14px/1 var(--body);color:var(--ink2)}
+.lang button[aria-pressed="true"]{background:#fff;color:var(--ink);box-shadow:0 1px 2px rgba(90,42,10,.12)}
+.btn{display:inline-flex;align-items:center;justify-content:center;text-decoration:none;white-space:nowrap;border-radius:999px;font:600 17px/1 var(--body);color:var(--ink);transition:transform .35s var(--spring),box-shadow .2s}
+.btn-s{height:38px;padding:0 18px;font-size:15px;background:var(--ink);color:#FBF6EE}
+.btn-l{height:52px;padding:0 30px}
+.btn-main{background:var(--orange)}
+.btn-alt{background:var(--bg);border:1.5px solid var(--ink)}
+@media (hover:hover){.btn:hover{transform:translateY(-2px)}.btn-main:hover{box-shadow:0 8px 18px -8px rgba(234,117,25,.6)}}
+.btn:active{transform:scale(.97)}
+
+/* ---------- hero ---------- */
+.hero{text-align:center;padding-top:clamp(8px,1.6vh,18px)}
+h1{font:600 clamp(40px,4.6vw,66px)/1.1 var(--disp);letter-spacing:-.02em;text-wrap:balance}
+html[lang^="zh"] h1{font-weight:700;letter-spacing:-.01em}
+h1 span{display:block}
+em.u{font-style:normal;color:var(--deep);position:relative;display:inline-block;white-space:nowrap}
+em.u svg{left:-2%;bottom:-.06em;width:104%;height:.2em;stroke-width:3.2}
+.sub{max-width:620px;margin:16px auto 0;font-size:19px;line-height:1.65;color:var(--ink2);text-wrap:balance}
+.actions{margin-top:24px;display:flex;gap:12px;justify-content:center}
+
+/* ---------- sticker shelf ---------- */
+.shelf-wrap{position:relative;margin:22px auto 0;display:flex;flex-direction:column;align-items:center;width:max-content;max-width:100%}
+.shelf{display:flex;gap:14px;align-items:flex-start}
+.paw{position:relative;display:flex;flex-direction:column;justify-content:flex-start;align-items:flex-start;width:60px;height:84px;border:0;background:none;padding:0;border-radius:18px;transform:rotate(var(--r,0deg));transition:transform .45s var(--spring)}
+.paw .im{display:block;width:50px;height:50px;margin:6px 0 0 6.5px;filter:drop-shadow(0 2px 0 rgba(90,42,10,.08))}
+.paw .ring{left:-5px;top:-1px;width:70px;height:64px;transform:translate(var(--rx,0px),var(--ry,0px))}
+.paw .ring path{stroke-width:2.6;stroke-dasharray:1 3;stroke-dashoffset:1}
+.paw[aria-checked="true"] .ring path{stroke-dashoffset:0;transition:stroke-dashoffset .55s var(--out)}
+.paw .nm{position:absolute;left:50%;top:70px;transform:translateX(-50%);white-space:nowrap;font:600 13px/1 var(--body);color:var(--ink2);opacity:0;transition:opacity .25s}
+.paw[aria-checked="true"] .nm{opacity:1}
+@media (hover:hover){.paw:hover{transform:translateY(-6px) rotate(0deg) scale(1.1)}}
+
+/* ---------- demo ---------- */
+.scene{margin:36px auto 0;max-width:760px;display:flex;justify-content:center}
+.pop-slot{position:relative;display:flex}
+.sketch{position:absolute;pointer-events:none;overflow:visible;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:3.6;color:#512B17}
+.sketch .gold{fill:var(--orange)}
+.sketch .ink{fill:currentColor;stroke:none}
+.yarn{width:146px;right:calc(100% + 38px);top:17%}
+.rays{width:62px;left:calc(100% + 15px);top:2%}
+.sparks{width:78px;right:calc(100% + 40px);bottom:10%}
+.fishy{width:115px;left:calc(100% + 54px);top:55%}
+
+/* ---------- popover (ported from variant-a, light) ---------- */
+.popover{
+  --bg:#FFFFFF;--stage-card:#FAF9F7;--stage:#F5F3F0;--panel:#FAFAF9;--footer:#F7F7F5;--card:#FFFFFF;--soft:#F3F2F0;
+  --border:rgba(0,0,0,.06);--border-strong:rgba(0,0,0,.09);--border-hover:rgba(0,0,0,.16);
+  --text:#1D1D22;--text-2:#6E7080;--text-3:#9A9CA8;
+  --accent:#EA7A24;--accent-soft:#FFF4EA;--accent-border:rgba(234,122,36,.34);--accent-text:#9C4810;--accent-ring:rgba(234,122,36,.12);
+  --green:#22C55E;--green-soft:rgba(34,197,94,.10);--track:#E8E5E0;--thumb:#FFFFFF;--thumb-border:rgba(0,0,0,.12);
+  --inset-hi:rgba(255,255,255,.86);--stage-glow:rgba(255,255,255,.98);--stage-dot:rgba(40,30,20,.075);
+  --disc-hi:#FFFFFF;--disc-bg:#FBF9F6;--disc-border:rgba(0,0,0,.045);--disc-shadow:0 18px 28px -20px rgba(70,44,16,.30),0 2px 6px rgba(70,44,16,.05);
+  --tile-selected-bg:#FFFDFB;
+  --mono:"Red Hat Mono","SF Mono",ui-monospace,Menlo,Consolas,monospace;
+  --pf:"Red Hat Text","PingFang SC","Microsoft YaHei UI",sans-serif;
+  zoom:1.1;flex:none;position:relative;box-sizing:content-box;width:328px;border-radius:24px;background:var(--bg);border:1px solid var(--border);
+  box-shadow:0 1px 2px rgba(24,20,16,.04),0 10px 24px -10px rgba(24,20,16,.10),0 28px 56px -20px rgba(24,20,16,.16),0 54px 100px -36px rgba(24,20,16,.14),inset 0 1px 0 rgba(255,255,255,.92);
+  overflow:hidden;color:var(--text);font:500 12px/1.4 var(--pf);text-align:left}
+.popover button{font-family:var(--pf)}
+.pop-head{height:56px;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 14px}
+.identity{min-width:0;height:34px;display:flex;flex-direction:column;justify-content:center;gap:2px}
+.brand-name{font-size:14px;font-weight:700;letter-spacing:-.025em;line-height:18px;color:var(--text)}
+.brand-sub{display:flex;align-items:center;gap:5px;height:14px;line-height:14px;font-size:10px;font-weight:600;color:var(--text-2);white-space:nowrap}
+.live-dot{width:5px;height:5px;border-radius:50%;background:var(--green);box-shadow:0 0 0 2.5px var(--green-soft);flex:none;transition:background-color .22s,box-shadow .22s}
+.is-sys .live-dot{background:var(--text-3);box-shadow:0 0 0 2.5px rgba(154,156,168,.12)}
+.restore-btn{flex:none;height:28px;padding:0 10px 0 8px;border-radius:999px;display:inline-flex;align-items:center;gap:4px;background:var(--card);border:1px solid var(--border-strong);color:var(--text);font-size:10.5px;font-weight:700;letter-spacing:-.005em;white-space:nowrap;box-shadow:0 1px 2px rgba(24,20,16,.035),inset 0 1px 0 var(--inset-hi);transition:background-color .18s,border-color .18s,color .18s,transform .12s}
+.restore-btn:hover{border-color:var(--border-hover)}
+.restore-btn:active{transform:scale(.96)}
+.restore-btn svg{opacity:.78;flex:none}
+.restore-btn.is-default{background:var(--soft);border-color:var(--border);color:var(--text-3);box-shadow:none;cursor:default}
+.restore-btn.is-default:hover{border-color:var(--border)}
+.restore-btn.is-default:active{transform:none}
+.restore-btn.is-default svg{opacity:.5}
+.view{height:459px;padding:2px 14px 14px}
+.stage-card{padding:10px;border-radius:20px;background:var(--stage-card);box-shadow:0 1px 2px rgba(24,20,16,.025),inset 0 0 0 1px var(--border),inset 0 1px 0 var(--inset-hi)}
+.stage-meta{height:18px;padding:0 3px;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.stage-kicker{font-size:13.5px;font-weight:700;letter-spacing:-.01em;line-height:1.2;color:#1D1D22}
+.stage-state{display:inline-flex;align-items:center;gap:4px;font-size:9.5px;font-weight:600;color:var(--text-3);white-space:nowrap}
+.stage-state .sep{opacity:.5}
+.stage-state .mono{color:var(--text-2);font:600 9.2px/1 var(--mono)}
+.stage-view{position:relative;height:128px;border-radius:16px;overflow:hidden;display:grid;place-items:center;background-color:var(--stage);background-image:radial-gradient(72% 86% at 50% 42%,var(--stage-glow) 0%,rgba(255,255,255,0) 68%);border:1px solid var(--border);box-shadow:inset 0 1px 2px rgba(30,22,14,.035),0 1px 0 var(--inset-hi)}
+.stage-view::before{content:"";position:absolute;inset:0;background-image:radial-gradient(var(--stage-dot) .8px,transparent .9px);background-size:12px 12px;background-position:50% 50%;-webkit-mask-image:radial-gradient(circle at 50% 50%,#000 0%,rgba(0,0,0,.5) 44%,transparent 76%);mask-image:radial-gradient(circle at 50% 50%,#000 0%,rgba(0,0,0,.5) 44%,transparent 76%);pointer-events:none}
+.stage-disc{position:absolute;width:108px;height:108px;border-radius:50%;background:radial-gradient(circle at 50% 32%,var(--disc-hi) 0%,var(--disc-bg) 78%);border:1px solid var(--disc-border);box-shadow:var(--disc-shadow),inset 0 1px 0 var(--inset-hi);pointer-events:none}
+.preview-img{position:relative;z-index:2;width:67px;height:67px;object-fit:contain;pointer-events:none;filter:drop-shadow(0 9px 9px rgba(74,44,14,.18));transform:translate(var(--tx,0%),var(--ty,0%));transition:width .16s cubic-bezier(.2,.8,.2,1),height .16s cubic-bezier(.2,.8,.2,1)}
+.preview-img.is-pop{animation:previewPop .28s cubic-bezier(.2,.85,.3,1)}
+@keyframes previewPop{0%{transform:translate(var(--tx,0%),var(--ty,0%)) scale(.9);opacity:.55}58%{transform:translate(var(--tx,0%),var(--ty,0%)) scale(1.045);opacity:1}100%{transform:translate(var(--tx,0%),var(--ty,0%)) scale(1);opacity:1}}
+.sys-ico{display:none;position:relative;z-index:2;width:64px;height:64px;color:#1D1D22;overflow:visible;pointer-events:none;filter:drop-shadow(0 4px 3px rgba(30,22,14,.16))}
+.sys-ico.is-pop{animation:sysPop .28s cubic-bezier(.2,.85,.3,1)}
+@keyframes sysPop{0%{transform:scale(.9);opacity:.55}58%{transform:scale(1.045);opacity:1}100%{transform:scale(1);opacity:1}}
+.stage-view.is-system .preview-img{display:none}
+.stage-view.is-system .sys-ico{display:block}
+.state-pills{display:flex;gap:5px;margin-top:9px}
+.state-pill{flex:1 1 0;min-width:0;height:26px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;background:var(--card);border:1px solid var(--border);color:var(--text-2);font-size:10px;font-weight:600;white-space:nowrap;box-shadow:0 1px 2px rgba(24,20,16,.02);transition:background-color .18s,border-color .18s,color .18s,transform .12s}
+html:not([lang^="zh"]) .state-pill{font-size:9.5px}
+.state-pill:hover{color:var(--text);border-color:var(--border-hover)}
+.state-pill:active{transform:scale(.96)}
+.state-pill.is-active{background:var(--accent-soft);border-color:var(--accent-border);color:var(--accent-text);font-weight:700;box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 2px 7px -3px rgba(234,122,36,.30)}
+.state-pill:disabled{color:var(--text-3);background:var(--soft);box-shadow:none;opacity:.6;cursor:default}
+.state-pill:disabled:hover{border-color:var(--border)}
+.state-pill:disabled:active{transform:none}
+.paw-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:12px}
+.paw-tile{position:relative;height:68px;padding:5px 3px;border-radius:16px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;background:var(--card);border:1px solid var(--border);box-shadow:0 1px 2px rgba(24,20,16,.032),inset 0 1px 0 var(--inset-hi);transition:transform .2s cubic-bezier(.2,.8,.2,1),box-shadow .22s,border-color .22s,background-color .22s}
+.paw-tile:hover{transform:translateY(-2px);border-color:var(--border-hover);box-shadow:0 10px 18px -10px rgba(60,38,18,.24),0 2px 4px rgba(24,20,16,.04),inset 0 1px 0 var(--inset-hi)}
+.paw-tile:active{transform:translateY(-.5px) scale(.975)}
+.paw-tile.is-selected{border-color:var(--accent-border);background:var(--tile-selected-bg);box-shadow:0 0 0 2px var(--accent-ring),0 9px 16px -10px rgba(234,122,36,.36),inset 0 1px 0 var(--inset-hi)}
+.paw-tile img{width:34px;height:34px;object-fit:contain;pointer-events:none;filter:drop-shadow(0 3px 3px rgba(60,38,18,.12));transform:translate(var(--tx,0%),var(--ty,0%));transition:transform .22s cubic-bezier(.2,.85,.3,1)}
+.paw-tile:hover img{transform:translate(var(--tx,0%),var(--ty,0%)) scale(1.055) rotate(-2deg)}
+.paw-tile.is-selected img{transform:translate(var(--tx,0%),var(--ty,0%)) scale(1.035)}
+.tile-check{position:absolute;top:5px;right:5px;width:14px;height:14px;border-radius:50%;display:grid;place-items:center;background:var(--accent);color:#fff;box-shadow:0 2px 5px -1px rgba(234,122,36,.46),inset 0 1px 0 rgba(255,255,255,.32);opacity:0;transform:scale(.55);transition:opacity .18s,transform .22s cubic-bezier(.2,.9,.3,1.25)}
+.paw-tile.is-selected .tile-check{opacity:1;transform:scale(1)}
+.tile-name{font-size:9.8px;font-weight:600;color:var(--text-2);line-height:1.1;letter-spacing:-.01em;white-space:nowrap}
+html:not([lang^="zh"]) .tile-name{font-size:9.2px;letter-spacing:-.015em}
+.paw-tile.is-selected .tile-name{color:var(--text);font-weight:700}
+.size-card{margin-top:12px;padding:10px 12px 9px;border-radius:18px;background:var(--panel);box-shadow:0 1px 2px rgba(24,20,16,.025),inset 0 0 0 1px var(--border),inset 0 1px 0 var(--inset-hi)}
+.size-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.size-label{font-size:11px;font-weight:700;letter-spacing:-.005em;color:var(--text);white-space:nowrap}
+.size-reset{display:inline-flex;align-items:center;gap:3px;height:24px;padding:0 7px;border-radius:8px;background:var(--card);border:1px solid var(--border-strong);color:var(--text-2);font-size:9.2px;font-weight:600;white-space:nowrap;box-shadow:0 1px 2px rgba(24,20,16,.03),inset 0 1px 0 var(--inset-hi);transition:color .18s,border-color .18s,transform .12s}
+.size-reset:hover{color:var(--text);border-color:var(--border-hover)}
+.size-reset:active{transform:scale(.96)}
+.size-reset svg{opacity:.65}
+.size-reset .w{display:none}
+.size-reset .m{font-family:var(--mono)}
+html:not([lang^="zh"]) .size-reset .w{display:inline}
+.slider-row{display:flex;align-items:center;gap:8px;margin-top:5px}
+.slider-shell{position:relative;flex:1 1 0;min-width:0;display:flex;align-items:center}
+.size-popper{position:absolute;left:var(--pl,0px);bottom:calc(100% + 8px);z-index:8;height:22px;padding:0 9px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;background:#2B292E;color:#fff;font-family:var(--mono);font-size:9.8px;font-weight:700;letter-spacing:-.01em;line-height:1;white-space:nowrap;box-shadow:0 8px 16px -8px rgba(20,16,12,.48),0 1px 2px rgba(20,16,12,.18),inset 0 1px 0 rgba(255,255,255,.10);pointer-events:none;opacity:0;visibility:hidden;transform:translateY(4px) scale(.94);transform-origin:center bottom;transition:opacity .18s,transform .22s cubic-bezier(.2,.85,.25,1),visibility 0s linear .22s}
+.size-popper::after{content:"";position:absolute;left:var(--tail,50%);bottom:-3px;width:7px;height:7px;border-radius:1.5px;background:#2B292E;transform:translateX(-50%) rotate(45deg)}
+.size-popper.is-visible{opacity:1;visibility:visible;transform:none;transition:opacity .16s,transform .2s cubic-bezier(.2,.85,.25,1),visibility 0s}
+.scale-end{flex:0 0 30px;font:600 10.5px/1 var(--mono);letter-spacing:-.02em;color:#4B4D5C;white-space:nowrap}
+.scale-end:last-child{text-align:right}
+.slider-row input[type=range]{flex:1;min-width:0;height:18px;margin:0;padding:0;background:transparent;-webkit-appearance:none;appearance:none;border-radius:999px}
+.slider-row input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:999px;background:linear-gradient(90deg,var(--accent) 0%,var(--accent) var(--fill,50%),var(--track) var(--fill,50%),var(--track) 100%)}
+.slider-row input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:16px;height:16px;margin-top:-6px;border-radius:50%;background:var(--thumb);border:1px solid var(--thumb-border);box-shadow:0 2px 5px rgba(40,25,10,.20),inset 0 1px 0 rgba(255,255,255,.9);transition:transform .15s,box-shadow .15s}
+.slider-row input[type=range]:hover::-webkit-slider-thumb{transform:scale(1.08)}
+.slider-row input[type=range]:active::-webkit-slider-thumb{transform:scale(1.02);box-shadow:0 0 0 4px var(--accent-ring),0 2px 5px rgba(40,25,10,.20)}
+.slider-row input[type=range]:focus-visible{outline:none}
+.slider-row input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 3px var(--accent-ring),0 0 0 1.5px var(--accent),0 2px 5px rgba(40,25,10,.20)}
+.slider-row input[type=range]::-moz-range-track{height:4px;border-radius:999px;background:var(--track)}
+.slider-row input[type=range]::-moz-range-progress{height:4px;border-radius:999px;background:var(--accent)}
+.slider-row input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:var(--thumb);border:1px solid var(--thumb-border);box-shadow:0 2px 5px rgba(40,25,10,.20)}
+.pop-foot{display:flex;align-items:center;justify-content:space-between;gap:14px;height:48px;padding:0 10px 0 14px;background:var(--footer);border-top:1px solid var(--border);pointer-events:none}
+.foot-quit{margin-left:-6px;padding:0 7px;height:28px;display:inline-flex;align-items:center;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--text-3);font-size:10.5px;font-weight:600;white-space:nowrap}
+.foot-btn{height:29px;padding:0 7px;border-radius:9px;display:inline-flex;align-items:center;gap:4px;background:#fff;border:1px solid rgba(0,0,0,.09);color:var(--text);font-size:10.5px;font-weight:600;white-space:nowrap;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+
+/* ---------- prints / footer ---------- */
+.prints{position:fixed;inset:0;pointer-events:none;z-index:50;overflow:hidden}
+.print{position:absolute;width:22px;height:22px;margin:-11px 0 0 -11px;opacity:0}
+.site-foot{padding:44px 0 48px;text-align:center;font-size:13px;color:var(--ink2)}
+
+/* ---------- intro ---------- */
+.rise{animation:rise .4s var(--out) backwards;animation-delay:calc(var(--i,0)*70ms)}
+@keyframes rise{from{opacity:0;transform:translateY(12px)}}
+.draw path{stroke-dasharray:1 3;stroke-dashoffset:1;animation:draw .8s var(--out) forwards;animation-delay:calc(var(--i,0)*150ms + 450ms)}
+@keyframes draw{to{stroke-dashoffset:0}}
+.static .rise{animation:none}
+.static .draw path{animation:none;stroke-dashoffset:0}
+.static *{transition-duration:0s!important}
+
+/* ---------- responsive ---------- */
+@media (max-width:1100px){.popover{zoom:1}}
+@media (max-width:760px){
+  body{font-size:16px}
+  .wrap{padding:0 20px}
+  .top{height:64px}
+  .logo b{font-size:19px}
+  .logo .ic{width:32px;height:32px}
+  .hero{padding-top:20px}
+  .sub{font-size:17px;margin-top:16px}
+  .actions{flex-direction:column;margin-top:24px}
+  .btn-l{width:100%}
+  .shelf-wrap{margin-top:32px;width:100%}
+  .shelf{display:grid;grid-template-columns:repeat(4,1fr);gap:12px 4px;justify-items:center;width:100%;max-width:340px}
+  .scene{margin-top:32px}
+  .yarn{width:114px;right:calc(100% + 15px)}
+  .fishy{width:92px;left:calc(100% + 24px)}
+  .sparks{width:62px;right:calc(100% + 24px)}
+  .rays{width:52px}
+  .lang button{min-width:34px;padding:0 8px}
+  .nav-r{gap:8px}
+  .btn-s{padding:0 14px}
+}
+@media (max-width:610px){
+  .scene{margin:80px auto 58px}
+  .yarn{top:auto;bottom:calc(100% + 5px);right:auto;left:2px;width:78px}
+  .rays{top:auto;bottom:calc(100% + 4px);left:auto;right:6px;width:42px}
+  .sparks{bottom:auto;top:calc(100% + 10px);right:auto;left:12px;width:48px}
+  .fishy{top:calc(100% + 9px);left:auto;right:4px;width:67px}
+}
+@media (prefers-reduced-motion:reduce){
+  .rise,.draw path{animation:none}
+  .draw path{stroke-dashoffset:0}
+  *{transition-duration:0s!important}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <a class="logo" href="#" aria-label="Paw Cursor"><span class="ic"><img src="assets/app-icon.png" alt="" width="36" height="36"></span><b>Paw Cursor</b></a>
+    <nav class="nav-r" aria-label="site">
+      <div class="lang" role="group" aria-label="Language">
+        <button type="button" data-lang="zh" aria-pressed="true" lang="zh">中</button><button type="button" data-lang="en" aria-pressed="false" lang="en">EN</button>
+      </div>
+      <a class="btn btn-s" id="dlTop" href="#" data-i="dl">下载</a>
+    </nav>
+  </header>
+
+  <main>
+  <section class="hero">
+    <h1 class="rise" style="--i:0"><span id="h1a"></span><span id="h1b"></span></h1>
+    <p class="sub rise" style="--i:1" data-i="sub"></p>
+    <div class="actions rise" style="--i:2">
+      <a class="btn btn-l btn-main" id="btnMain" href="#"></a>
+      <a class="btn btn-l btn-alt" id="btnAlt" href="#"></a>
+    </div>
+
+    <div class="shelf-wrap rise" style="--i:3">
+      <div class="shelf" id="shelf" role="radiogroup" aria-label="猫爪"></div>
+    </div>
+  </section>
+
+  <section class="scene rise" style="--i:4" id="scene" aria-label="demo">
+    <div class="pop-slot" id="popSlot">
+      <svg class="sketch yarn" viewBox="0 0 156 118" aria-hidden="true">
+        <path d="M119 70C139 99 104 116 80 98C58 82 77 65 83 80C89 97 49 117 36 98C26 83 42 75 47 89C52 106 23 122 6 106"/>
+        <path class="gold" d="M79 60C69 41 83 16 104 12C125 7 145 22 146 43C148 62 135 79 111 80C96 80 84 73 79 60Z"/>
+        <g stroke-width="3.2">
+          <path d="M78 53Q95 25 134 21M84 65C92 48 112 33 142 31M90 72Q102 49 121 44"/>
+          <path d="M79 34Q93 34 100 39M85 24Q99 25 111 32M97 14Q110 16 122 25M112 13Q121 15 130 22"/>
+          <path d="M100 77Q102 59 128 42Q139 44 145 51M112 79Q126 60 127 43M126 76Q135 63 136 46"/>
+        </g>
+        <path class="ink" d="M69 24C64 23 57 21 54 19C49 15 54 11 59 14L70 21Q72 24 69 24ZM77 14C74 10 67 4 70 2C74 -2 78 6 80 12Q81 16 77 14Z"/>
+      </svg>
+      <svg class="sketch rays" viewBox="0 0 70 62" aria-hidden="true">
+        <g class="ink">
+          <path d="M6 33C4 23 6 7 10 4C14 1 19 4 18 9L11 33Q8 39 6 33Z"/>
+          <path fill="var(--deep)" d="M23 40C24 34 40 9 46 9C53 9 53 16 48 20L27 42C24 45 22 43 23 40Z"/>
+          <path d="M35 55C43 49 57 41 63 42C69 43 68 50 63 51L37 59C34 60 32 58 35 55Z"/>
+        </g>
+      </svg>
+      <svg class="sketch sparks" viewBox="0 0 85 76" aria-hidden="true">
+        <path class="gold" d="M50 4C51 19 57 23 69 24C57 28 53 34 52 47C49 34 43 29 32 27C45 23 48 17 50 4Z"/>
+        <path d="M16 33Q18 45 29 47Q19 50 18 61C16 53 13 51 5 49Q16 45 16 33Z"/>
+        <path d="M36 60L39 69M59 69Q61 63 65 59M73 48L80 45" stroke-width="4.5"/>
+      </svg>
+      <svg class="sketch fishy" viewBox="0 0 124 98" aria-hidden="true">
+        <g transform="rotate(22 62 49)">
+          <path class="gold" d="M84 48C91 42 108 24 112 31C114 35 111 45 108 50C116 64 115 74 104 69Q93 64 84 54"/>
+          <path fill="#FFF0D7" d="M9 52C11 40 26 26 46 26C66 25 79 37 89 51C81 64 65 77 43 75C24 74 9 62 9 52Z"/>
+          <path d="M36 28Q53 47 37 74M60 41L69 50L58 58" stroke-width="3.2"/>
+          <path class="ink" d="M31 46C31 52 23 52 23 46C23 41 31 40 31 46Z"/>
+          <path d="M14 61Q21 62 22 57" stroke-width="2.8"/>
+        </g>
+        <path class="ink" d="M92 32Q94 12 100 16Q105 18 96 33Q92 37 92 32ZM106 39C109 33 119 28 120 34C121 38 114 39 108 42Q104 43 106 39Z"/>
+      </svg>
+      <section class="popover" id="popover" aria-label="Paw Cursor">
+        <header class="pop-head">
+          <div class="identity">
+            <span class="brand-name">Paw Cursor</span>
+            <span class="brand-sub" id="headSub"><span class="live-dot" aria-hidden="true"></span><span id="headText"></span></span>
+          </div>
+          <button type="button" class="restore-btn" id="restoreBtn">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.6-6.3L3 8"/><path d="M3 3.2v4.8h4.8"/></svg>
+            <span id="restoreLabel"></span>
+          </button>
+        </header>
+        <div class="view">
+          <section class="stage-card" aria-label="preview">
+            <div class="stage-meta">
+              <span class="stage-kicker" id="kicker"></span>
+              <span class="stage-state"><span id="stLabel"></span><span class="sep" aria-hidden="true" id="stSep">·</span><span class="mono" id="stPt">32 pt</span></span>
+            </div>
+            <div class="stage-view" id="stageView">
+              <span class="stage-disc" aria-hidden="true"></span>
+              <img class="preview-img" id="previewImg" src="assets/paws/orange/arrow.svg" alt="" draggable="false">
+              <svg class="sys-ico" id="sysIco" viewBox="-6.7 -3.1 26 26" aria-hidden="true"><path d="M0 0 L0 17 L4.2 13.2 L7 19.8 L10 18.5 L7.2 12 L12.6 12 Z" fill="currentColor" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg>
+            </div>
+            <div class="state-pills" role="group" id="pills" aria-label="state">
+              <button type="button" class="state-pill is-active" data-cursor="arrow" aria-pressed="true" data-i="c_arrow">默认</button>
+              <button type="button" class="state-pill" data-cursor="link" aria-pressed="false" data-i="c_link">链接</button>
+              <button type="button" class="state-pill" data-cursor="text" aria-pressed="false" data-i="c_text">文字</button>
+              <button type="button" class="state-pill" data-cursor="grab" aria-pressed="false" data-i="c_grab">抓取</button>
+              <button type="button" class="state-pill" data-cursor="wait" aria-pressed="false" data-i="c_wait">等待</button>
+              <button type="button" class="state-pill" data-cursor="disabled" aria-pressed="false" data-i="c_dis">禁用</button>
+            </div>
+          </section>
+          <div class="paw-grid" id="pawGrid" role="radiogroup" aria-label="paws"></div>
+          <section class="size-card">
+            <div class="size-head">
+              <div class="size-label" data-i="size">指针尺寸</div>
+              <button type="button" class="size-reset" id="sizeReset" aria-label="1.0×">
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.6-6.3L3 8"/><path d="M3 3.2v4.8h4.8"/></svg>
+                <span class="w">Reset</span><span class="m">1.0×</span>
+              </button>
+            </div>
+            <div class="slider-row">
+              <span class="scale-end">0.5×</span>
+              <div class="slider-shell" id="shell">
+                <div class="size-popper" id="popper" aria-hidden="true">1.0× · 32 pt</div>
+                <input type="range" id="slider" min="16" max="32" step="1" value="32">
+              </div>
+              <span class="scale-end">1.0×</span>
+            </div>
+          </section>
+        </div>
+        <footer class="pop-foot" aria-hidden="true">
+          <button type="button" class="foot-quit" tabindex="-1" data-i="quit">退出应用</button>
+          <button type="button" class="foot-btn" tabindex="-1"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.25 10.53 L21.52 10.76 L21.52 13.24 L19.25 13.47 L18.17 16.09 L19.61 17.85 L17.85 19.61 L16.09 18.17 L13.47 19.25 L13.24 21.52 L10.76 21.52 L10.53 19.25 L7.91 18.17 L6.15 19.61 L4.39 17.85 L5.83 16.09 L4.75 13.47 L2.48 13.24 L2.48 10.76 L4.75 10.53 L5.83 7.91 L4.39 6.15 L6.15 4.39 L7.91 5.83 L10.53 4.75 L10.76 2.48 L13.24 2.48 L13.47 4.75 L16.09 5.83 L17.85 4.39 L19.61 6.15 L18.17 7.91Z"/><circle cx="12" cy="12" r="3.1"/></svg><span data-i="settings">设置</span></button>
+        </footer>
+      </section>
+    </div>
+  </section>
+  </main>
+
+  <footer class="site-foot">Paw Cursor · by Meowhile</footer>
+</div>
+<div class="prints" id="prints" aria-hidden="true"></div>
+
+<script>
+const LINKS = {
+  mac: 'https://github.com/jasperxu3/paw-cursor/releases/download/v1.4.0/PawCursor-1.4.0-mac.zip',
+  windows: 'https://github.com/jasperxu3/paw-cursor/releases/download/v1.4.0/PawCursor-1.4.0-windows-x64.zip'
+};
+
+const PAWS = [
+  {id:'orange',zh:'橘猫爪',en:'Orange Tabby',c:'#FEA846'},
+  {id:'black',zh:'黑猫爪',en:'Black Cat',c:'#2F2F34'},
+  {id:'calico',zh:'三花爪',en:'Calico',c:'#FEA846'},
+  {id:'tuxedo',zh:'奶牛猫爪',en:'Tuxedo',c:'#2A2A2F'},
+  {id:'blue-white',zh:'蓝白手套爪',en:'Blue Bicolor',c:'#93A6B9'},
+  {id:'white',zh:'白猫粉爪',en:'Snow Pink',c:'#EDB0BB'},
+  {id:'silver-tabby',zh:'银虎斑爪',en:'Silver Tabby',c:'#8A929C'},
+  {id:'siamese',zh:'暹罗爪',en:'Siamese',c:'#B5977F'}
+];
+// 热点来自各自 art/<id>/paw.json（32×32 坐标系）；8 套目前一致
+const HOT_ALL = {arrow:[10,10],link:[8,8],text:[16,16],wait:[16,16],'grab-open':[15,15],'grab-closed':[15,15],'not-allowed':[10,10]};
+const HOT = Object.fromEntries(PAWS.map(p=>[p.id,HOT_ALL]));
+// 预览图文件和视觉居中偏移（%，读不到像素时的兜底）
+const CURSORS = {
+  arrow:{file:'arrow.svg',tx:2.3,ty:3.9}, link:{file:'link.svg',tx:13.3,ty:14.1}, text:{file:'text.svg',tx:-1.6,ty:-1.6},
+  grab:{file:'grab-open.svg',tx:2.3,ty:3.9}, wait:{file:'wait-01@10x.png',tx:-.8,ty:5.5}, disabled:{file:'not-allowed.svg',tx:0,ty:.8}
+};
+
+const T = {
+ zh:{
+  title:'Paw Cursor · 让鼠标长出猫爪',
+  desc:'Paw Cursor：把整台 Mac 或 Windows 的鼠标指针换成猫爪，8 种花色随便挑，一键还原。',
+  dl:'下载', h1a:'让你的鼠标', h1b:'长出一只<em class="u">猫爪<svg class="ln draw" style="--i:0" viewBox="0 0 100 12" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M2 7 C10 1 18 12 30 6 S50 2 62 7 S86 11 98 4"/></svg></em>',
+  sub:'来把你的电脑指针换成小猫爪叭～',
+  dlMac:'下载 Mac 版', dlWin:'下载 Windows 版',
+  group:'挑一只猫爪',
+  c_arrow:'默认', c_link:'链接', c_text:'文字', c_grab:'抓取', c_wait:'等待', c_dis:'禁用',
+  size:'指针尺寸', quit:'退出应用', settings:'设置',
+  on:'全局猫爪已开启', off:'系统原生鼠标', restore:'还原系统鼠标', restored:'已是系统鼠标', sysName:'系统原生鼠标', sysArrow:'系统箭头',
+  stage:'光标实时预览', states:'光标形态预览', paws:'选择猫爪皮肤', popAria:'Paw Cursor 小视窗（演示）',
+  prev:'{paw} · {cur}光标预览'
+ },
+ en:{
+  title:'Paw Cursor · give your cursor a little paw',
+  desc:'Paw Cursor turns every pointer on your Mac or PC into a cat’s paw. Eight paws to pick from, back to normal in one click.',
+  dl:'Download', h1a:'Give your cursor', h1b:'a little <em class="u">paw<svg class="ln draw" style="--i:0" viewBox="0 0 100 12" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M2 7 C10 1 18 12 30 6 S50 2 62 7 S86 11 98 4"/></svg></em>.',
+  sub:'Every pointer on your Mac or PC becomes a cat’s paw. Eight paws to pick from, back to normal in one click.',
+  dlMac:'Download for Mac', dlWin:'Download for Windows',
+  group:'Pick a paw',
+  c_arrow:'Default', c_link:'Link', c_text:'Text', c_grab:'Grab', c_wait:'Wait', c_dis:'Blocked',
+  size:'Cursor Size', quit:'Quit App', settings:'Settings',
+  on:'Paw Cursor Active', off:'System Default', restore:'Restore System', restored:'System Active', sysName:'System Default', sysArrow:'System Arrow',
+  stage:'Live cursor preview', states:'Cursor state preview', paws:'Pick a paw skin', popAria:'Paw Cursor popover (demo)',
+  prev:'{paw} · {cur} cursor preview'
+ }
+};
+
+const $ = (s,r=document)=>r.querySelector(s);
+const $$ = (s,r=document)=>[...r.querySelectorAll(s)];
+const RM = matchMedia('(prefers-reduced-motion: reduce)');
+const COARSE = matchMedia('(pointer: coarse)').matches;
+const qs = new URLSearchParams(location.search);
+if (qs.has('static')) document.documentElement.classList.add('static');
+const store = {get(k){try{return localStorage.getItem(k)}catch(e){return null}}, set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+
+let lang = qs.get('lang');
+if (lang!=='zh' && lang!=='en') lang = store.get('pc-lang');
+if (lang!=='zh' && lang!=='en') lang = (navigator.language||'').toLowerCase().startsWith('zh') ? 'zh':'en';
+let pawId = store.get('pc-paw');
+if (!PAWS.some(p=>p.id===pawId)) pawId='orange';
+const S = {system:false, cursor:'arrow', pt:32};
+const cur = ()=>PAWS.find(p=>p.id===pawId);
+const base = id=>`assets/paws/${id}/`;
+const rnd=(a,b)=>a+Math.random()*(b-a);
+
+/* ---------------- 整页鼠标 ---------------- */
+const cursorStyle = document.createElement('style'); document.head.appendChild(cursorStyle);
+function cur2(id,name,fallback){
+  const [x,y]=HOT[id][name], b=base(id)+name;
+  return `cursor:url("${b}@1x.png") ${x} ${y}, ${fallback};\n  cursor:image-set(url("${b}@1x.png") 1x, url("${b}@2x.png") 2x) ${x} ${y}, ${fallback};`;
+}
+function buildCursors(){
+  if (COARSE || S.system) { cursorStyle.textContent=''; return; }
+  const id=pawId;
+  cursorStyle.textContent = `
+html,body{${cur2(id,'arrow','auto')}}
+a,button,[role="radio"],label[for],summary,input[type="range"]{${cur2(id,'link','pointer')}}
+.restore-btn.is-default{cursor:auto}
+`;
+}
+
+/* ---------------- i18n ---------------- */
+function applyLang(){
+  const t=T[lang], de=document.documentElement;
+  de.lang = lang==='zh'?'zh-CN':'en';
+  document.title=t.title; $('meta[name=description]').content=t.desc;
+  $$('[data-i]').forEach(el=>{ if(t[el.dataset.i]!==undefined) el.textContent=t[el.dataset.i]; });
+  $('#h1a').textContent=t.h1a; $('#h1b').innerHTML=t.h1b;
+  if(qs.has('static')) $$('#h1b path').forEach(p=>p.style.strokeDashoffset=0);
+
+  $('#shelf').setAttribute('aria-label',t.group);
+  $('#pawGrid').setAttribute('aria-label',t.paws);
+  $('#pills').setAttribute('aria-label',t.states);
+  $('.stage-card').setAttribute('aria-label',t.stage);
+  $('#popover').setAttribute('aria-label',t.popAria);
+  $('#scene').setAttribute('aria-label',t.popAria);
+  $$('.lang button').forEach(b=>b.setAttribute('aria-pressed', String(b.dataset.lang===lang)));
+  $$('.paw .nm').forEach((n,i)=>n.textContent=PAWS[i][lang]);
+  $$('.paw,.paw-tile').forEach(b=>b.setAttribute('aria-label',PAWS.find(p=>p.id===b.dataset.id)[lang]));
+  $$('.paw-tile .tile-name').forEach((n,i)=>n.textContent=PAWS[i][lang]);
+  setupDownloads(); renderAll(false);
+}
+const OS = /Windows/i.test(navigator.userAgent) ? 'windows' : 'mac';
+function setupDownloads(){
+  const t=T[lang];
+  const mac={label:t.dlMac,href:LINKS.mac}, win={label:t.dlWin,href:LINKS.windows};
+  const [a,b]= OS==='windows' ? [win,mac] : [mac,win];
+  const m=$('#btnMain'), s=$('#btnAlt');
+  m.textContent=a.label; m.href=a.href; s.textContent=b.label; s.href=b.href;
+  $('#dlTop').href = OS==='windows'?LINKS.windows:LINKS.mac;
+}
+
+/* ---------------- 贴纸架 + 8 宫格 ---------------- */
+const shelf=$('#shelf'), grid=$('#pawGrid');
+// 手绘圈相对猫爪视觉中心（arrow.svg 不透明包围盒中心）的校正偏移 px，8 只各自量出
+const RING_OFF={orange:[-0.4,-2.6],black:[-0.2,-1.3],calico:[-1,-2.5],tuxedo:[-0.4,-2.6],'blue-white':[-0.2,-1.3],white:[-1,-2.5],'silver-tabby':[-0.4,-2.6],siamese:[-0.2,-1.3]};
+const ringPaths=[
+ 'M30 4 C46 2 58 12 58 32 C58 54 44 66 28 63 C12 61 3 48 5 30 C7 14 18 5 33 6 C37 6 40 7 42 8',
+ 'M32 3 C48 5 57 16 57 34 C56 54 42 64 26 61 C10 58 3 44 6 28 C9 12 22 4 38 7',
+ 'M28 5 C45 2 59 14 58 33 C57 52 44 65 29 62 C12 60 4 46 6 30 C8 15 17 7 31 5 C35 4 38 5 40 6'
+];
+const CHECK='<span class="tile-check" aria-hidden="true"><svg width="8" height="8" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m2.4 6.3 2.3 2.3 4.9-5"/></svg></span>';
+function rovingKeys(container,items,i,e){
+  const keys={ArrowRight:1,ArrowDown:1,ArrowLeft:-1,ArrowUp:-1}; if(!(e.key in keys)) return;
+  e.preventDefault(); const n=(i+keys[e.key]+PAWS.length)%PAWS.length;
+  choose(PAWS[n].id,true); items[n].focus();
+}
+PAWS.forEach((p,i)=>{
+  const b=document.createElement('button');
+  b.type='button'; b.className='paw'; b.setAttribute('role','radio'); b.dataset.id=p.id;
+  b.style.setProperty('--r',(Math.round(rnd(-8,8)*10)/10)+'deg');
+  const ro=RING_OFF[p.id]; b.style.setProperty('--rx',ro[0]+'px'); b.style.setProperty('--ry',ro[1]+'px');
+  b.innerHTML=`<img class="im" src="${base(p.id)}arrow.svg" alt="" draggable="false"><svg class="ln ring" viewBox="0 0 62 66" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="${ringPaths[i%3]}"/></svg><span class="nm"></span>`;
+  b.addEventListener('click',()=>choose(p.id,true));
+  b.addEventListener('keydown',e=>rovingKeys(shelf,shelf.children,i,e));
+  shelf.appendChild(b);
+  const g=document.createElement('button');
+  g.type='button'; g.className='paw-tile'; g.setAttribute('role','radio'); g.dataset.id=p.id;
+  g.innerHTML=`${CHECK}<img src="${base(p.id)}arrow.svg" alt="" draggable="false"><span class="tile-name"></span>`;
+  g.addEventListener('click',()=>choose(p.id,true));
+  g.addEventListener('keydown',e=>rovingKeys(grid,grid.children,i,e));
+  grid.appendChild(g);
+});
+/* 宫格缩略图和预览一样，按不透明像素包围盒（alpha>8）居中，和 App 的 compensation 一致 */
+PAWS.forEach(p=>{
+  const tile=$(`.paw-tile[data-id="${p.id}"] img`), a=CURSORS.arrow;
+  tile.style.setProperty('--tx',a.tx+'%'); tile.style.setProperty('--ty',a.ty+'%');
+  const url=base(p.id)+'arrow@2x.png';
+  const im=new Image();
+  im.onload=()=>{ try{
+    const w=im.naturalWidth,h=im.naturalHeight,c=document.createElement('canvas'); c.width=w;c.height=h;
+    const x=c.getContext('2d',{willReadFrequently:true}); x.drawImage(im,0,0);
+    const d=x.getImageData(0,0,w,h).data; let x0=w,y0=h,x1=0,y1=0,f=false;
+    for(let y=0;y<h;y++)for(let xx=0;xx<w;xx++) if(d[(y*w+xx)*4+3]>8){f=true;if(xx<x0)x0=xx;if(xx+1>x1)x1=xx+1;if(y<y0)y0=y;if(y+1>y1)y1=y+1}
+    if(f){ tile.style.setProperty('--tx',(((w-x0-x1)/(2*w))*100).toFixed(2)+'%'); tile.style.setProperty('--ty',(((h-y0-y1)/(2*h))*100).toFixed(2)+'%'); }
+  }catch(e){} };
+  im.src=url;
+});
+function squash(el){
+  if(RM.matches) return;
+  el.animate([{transform:'scale(1,1)'},{transform:'scale(1.28,.68)',offset:.25},{transform:'scale(.86,1.2)',offset:.55},{transform:'scale(1.05,.97)',offset:.78},{transform:'scale(1,1)'}],{duration:520,easing:'ease-out'});
+}
+function choose(id,fromUser){
+  const wasSystem=S.system;
+  pawId=id; S.system=false; if(fromUser) store.set('pc-paw',id);
+  buildCursors();
+  renderAll(fromUser||wasSystem);
+  if(fromUser){ const b=$(`.paw[data-id="${id}"] .im`); if(b) squash(b); }
+}
+function restore(){
+  if(S.system) return;
+  S.system=true; stopWait(); buildCursors(); renderAll(true);
+}
+
+/* ---------------- 小视窗渲染 ---------------- */
+const stageView=$('#stageView'), previewImg=$('#previewImg'), sysIco=$('#sysIco');
+const pills=$$('.state-pill'), restoreBtn=$('#restoreBtn');
+const offCache=new Map();
+function offsetFor(url,fallback,cb){
+  if(offCache.has(url)){ cb(offCache.get(url)); return; }
+  cb(fallback);
+  const im=new Image();
+  im.onload=()=>{
+    try{
+      const w=im.naturalWidth,h=im.naturalHeight,c=document.createElement('canvas'); c.width=w;c.height=h;
+      const x=c.getContext('2d',{willReadFrequently:true}); x.drawImage(im,0,0);
+      const d=x.getImageData(0,0,w,h).data; let x0=w,y0=h,x1=0,y1=0,f=false;
+      for(let y=0;y<h;y++)for(let xx=0;xx<w;xx++) if(d[(y*w+xx)*4+3]>8){f=true;if(xx<x0)x0=xx;if(xx+1>x1)x1=xx+1;if(y<y0)y0=y;if(y+1>y1)y1=y+1}
+      if(!f) return;
+      const o={tx:((w-x0-x1)/(2*w))*100,ty:((h-y0-y1)/(2*h))*100};
+      offCache.set(url,o); if(previewImg.dataset.url===url) cb(o);
+    }catch(e){ offCache.set(url,fallback); }
+  };
+  im.src=url;
+}
+// 与 Swift String(format:"%.2f") 一致：恰好在中点时四舍五入到偶数（20pt → 0.62）
+const fmtScale=pt=>{ const v=pt*100/32, f=Math.floor(v+1e-9); const r=Math.abs(v-f-.5)<1e-9 ? (f%2===0?f:f+1) : Math.round(v); return (r/100).toFixed(2).replace(/0$/,'')+'×'; };
+let popped=false;
+function setPreviewSrc(url,fallback){
+  previewImg.dataset.url=url;
+  if(previewImg.getAttribute('src')!==url) previewImg.src=url;
+  offsetFor(url,fallback,o=>{previewImg.style.setProperty('--tx',o.tx.toFixed(2)+'%');previewImg.style.setProperty('--ty',o.ty.toFixed(2)+'%')});
+}
+function renderAll(bounce){
+  const t=T[lang], sys=S.system, c=CURSORS[S.cursor];
+  // 头部
+  $('#headSub').classList.toggle('is-sys',sys);
+  $('#headText').textContent = sys ? t.off : t.on;
+  restoreBtn.classList.toggle('is-default',sys);
+  restoreBtn.setAttribute('aria-disabled',String(sys));
+  $('#restoreLabel').textContent = sys ? t.restored : t.restore;
+  // 舞台
+  stageView.classList.toggle('is-system',sys);
+  $('#kicker').textContent = sys ? t.sysName : cur()[lang];
+  $('#stLabel').textContent = sys ? t.sysArrow : t['c_'+({arrow:'arrow',link:'link',text:'text',grab:'grab',wait:'wait',disabled:'dis'})[S.cursor]];
+  $('#stPt').textContent=S.pt+' pt';
+  const px=+(S.pt*2.8).toFixed(1);
+  previewImg.style.width=previewImg.style.height=px+'px';
+  if(!sys){
+    setPreviewSrc(base(pawId)+(S.cursor==='wait'&&waitTimer?`wait-${nn(frame)}@10x.png`:c.file),c);
+    previewImg.alt=t.prev.replace('{paw}',cur()[lang]).replace('{cur}',t['c_'+({arrow:'arrow',link:'link',text:'text',grab:'grab',wait:'wait',disabled:'dis'})[S.cursor]]);
+  } else previewImg.alt='';
+  if(bounce&&!RM.matches){ const el=sys?sysIco:previewImg; el.classList.remove('is-pop'); void el.getBoundingClientRect(); el.classList.add('is-pop'); }
+  // 胶囊
+  pills.forEach(p=>{ const on=!sys&&p.dataset.cursor===S.cursor; p.classList.toggle('is-active',on); p.setAttribute('aria-pressed',String(on)); p.disabled=sys; });
+  // 贴纸和宫格
+  $$('.paw,.paw-tile').forEach(b=>{
+    const on=!sys&&b.dataset.id===pawId; b.setAttribute('aria-checked',String(on)); b.classList.toggle('is-selected',on);
+    b.tabIndex = on||(sys&&b.dataset.id===PAWS[0].id) ? 0 : -1;
+  });
+  if(S.cursor==='wait'&&!sys) startWait(); else stopWait();
+}
+pills.forEach(p=>p.addEventListener('click',()=>{ if(S.system) return; S.cursor=p.dataset.cursor; renderAll(true); }));
+restoreBtn.addEventListener('click',restore);
+
+/* 等待态：24 帧循环 */
+const nn=n=>String(n).padStart(2,'0');
+let waitTimer=0, frame=1, preloaded=[], loadedPaw;
+function preloadWait(){ preloaded=[]; for(let i=1;i<=24;i++){const im=new Image(); im.src=`${base(pawId)}wait-${nn(i)}@10x.png`; preloaded.push(im);} }
+function startWait(){
+  if(loadedPaw!==pawId){ preloadWait(); loadedPaw=pawId; }
+  if(waitTimer) return;
+  const step=RM.matches?400:52;
+  waitTimer=setInterval(()=>{ frame=frame%24+1; previewImg.src=`${base(pawId)}wait-${nn(frame)}@10x.png`; },step);
+}
+function stopWait(){ if(waitTimer){clearInterval(waitTimer);waitTimer=0;} frame=1; }
+
+/* 指针尺寸 */
+const slider=$('#slider'), popper=$('#popper'), shell=$('#shell');
+let sdown=false, hideT=0;
+function posPopper(){
+  const w=shell.offsetWidth, iw=slider.offsetWidth; if(!w||!iw) return;
+  const ratio=(S.pt-16)/16, thumb=slider.offsetLeft+8+ratio*(iw-16);
+  const bw=popper.offsetWidth||84, left=Math.max(2,Math.min(thumb-bw/2,w-bw-2));
+  popper.style.setProperty('--pl',left.toFixed(1)+'px'); popper.style.setProperty('--tail',Math.max(11,Math.min(bw-11,thumb-left)).toFixed(1)+'px');
+}
+function showPopper(){ clearTimeout(hideT); popper.textContent=fmtScale(S.pt)+' · '+S.pt+' pt'; popper.classList.add('is-visible'); posPopper(); }
+function hidePopper(ms){ clearTimeout(hideT); hideT=setTimeout(()=>{ if(!sdown) popper.classList.remove('is-visible'); },ms); }
+function setSize(pt){
+  S.pt=pt; slider.value=pt; slider.style.setProperty('--fill',`calc(8px + (100% - 16px) * ${(pt-16)/16})`);
+  $('#stPt').textContent=pt+' pt'; const px=+(pt*2.8).toFixed(1);
+  previewImg.style.width=previewImg.style.height=px+'px';
+  popper.textContent=fmtScale(pt)+' · '+pt+' pt'; posPopper();
+}
+slider.addEventListener('input',()=>{ setSize(+slider.value); showPopper(); if(!sdown) hidePopper(1100); });
+slider.addEventListener('pointerdown',()=>{ sdown=true; showPopper(); });
+addEventListener('pointerup',()=>{ if(sdown){ sdown=false; hidePopper(260); } });
+slider.addEventListener('blur',()=>{ sdown=false; hidePopper(120); });
+$('#sizeReset').addEventListener('click',()=>{ setSize(32); showPopper(); hidePopper(900); });
+
+/* 小视窗缩放：桌面 1.1，平板 1.0，手机收窄到放得下 */
+function fitPopover(){
+  const sc=$('#scene'), pop=$('#popover');
+  const baseZ = innerWidth>1100 ? 1.1 : 1;
+  const z=Math.max(.6,Math.min(baseZ,(sc.clientWidth-(innerWidth<=760?24:56))/328));
+  pop.style.zoom=z.toFixed(3);
+  posPopper();
+}
+addEventListener('resize',fitPopover);
+
+/* ---------------- 爪印 ---------------- */
+const prints=$('#prints');
+const PRINT = c=>`<svg viewBox="0 0 28 28" width="22" height="22" fill="${c}"><ellipse cx="6" cy="12" rx="2.9" ry="3.6" transform="rotate(-24 6 12)"/><ellipse cx="11" cy="6.6" rx="2.9" ry="3.8" transform="rotate(-8 11 6.6)"/><ellipse cx="17.6" cy="6.6" rx="2.9" ry="3.8" transform="rotate(8 17.6 6.6)"/><ellipse cx="22.6" cy="12" rx="2.9" ry="3.6" transform="rotate(24 22.6 12)"/><path d="M14 13.2 C17.8 13.2 21.6 17.6 21.4 21.2 C21.3 23.6 19.6 24.6 17.8 24.2 C16.4 23.9 15.4 23.3 14 23.3 C12.6 23.3 11.6 23.9 10.2 24.2 C8.4 24.6 6.7 23.6 6.6 21.2 C6.4 17.6 10.2 13.2 14 13.2Z"/></svg>`;
+let dir=0, lastPt=null;
+addEventListener('pointermove',e=>{
+  if(lastPt){ const dx=e.clientX-lastPt.x, dy=e.clientY-lastPt.y; if(Math.hypot(dx,dy)>4){ dir=Math.atan2(dy,dx)*180/Math.PI+90; lastPt={x:e.clientX,y:e.clientY}; } }
+  else lastPt={x:e.clientX,y:e.clientY};
+},{passive:true});
+addEventListener('pointerdown',e=>{
+  if(e.button>0) return;
+  if(e.target.closest('a,button,input,textarea,select,label,[role],[tabindex],.scene,.shelf-wrap')) return;
+  const d=document.createElement('div'); d.className='print'; d.innerHTML=PRINT(cur().c);
+  d.style.left=e.clientX+'px'; d.style.top=e.clientY+'px';
+  const a=dir+rnd(-10,10); prints.appendChild(d);
+  while(prints.children.length>24) prints.firstChild.remove();
+  const total=RM.matches?1500:1920, o=.35;
+  const kf = RM.matches
+    ? [{opacity:o,transform:`rotate(${a}deg)`},{opacity:o,offset:.7,transform:`rotate(${a}deg)`},{opacity:0,transform:`rotate(${a}deg)`}]
+    : [{opacity:0,transform:`rotate(${a}deg) scale(1.3)`},{opacity:o,offset:120/total,transform:`rotate(${a}deg) scale(1)`},{opacity:o,offset:1320/total,transform:`rotate(${a}deg) scale(1)`},{opacity:0,transform:`rotate(${a}deg) scale(1)`}];
+  d.animate(kf,{duration:total,easing:'ease-out',fill:'forwards'}).onfinish=()=>d.remove();
+});
+
+/* ---------------- 语言 ---------------- */
+$$('.lang button').forEach(b=>b.addEventListener('click',()=>{ lang=b.dataset.lang; store.set('pc-lang',lang); applyLang(); }));
+
+/* ---------------- start ---------------- */
+if(qs.get('paw') && PAWS.some(p=>p.id===qs.get('paw'))) pawId=qs.get('paw');
+if(qs.get('system')==='1') S.system=true;  // 仅用于截图/测试
+setSize(S.pt);
+applyLang(); buildCursors(); fitPopover();
+if(document.fonts) document.fonts.ready.then(()=>{ fitPopover(); });
+if(!qs.has('static') && !RM.matches){
+  const ring=$('.paw[aria-checked="true"] .ring path'); if(ring) ring.animate([{strokeDashoffset:1},{strokeDashoffset:0}],{duration:800,delay:700,easing:'cubic-bezier(.16,1,.3,1)',fill:'backwards'});
+}
+</script>
+</body>
+</html>

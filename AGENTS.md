@@ -7,6 +7,7 @@
 - **Mac**：macOS 14+，Swift 6，SwiftPM（不用 Xcode 工程）。菜单栏应用 + 命令行，见 [mac/README.md](mac/README.md)。
 - **出图**：Python 3 脚本，一套图同时出 Mac `.cape` 和 Windows `.cur`/`.ani`，见 [tools/README.md](tools/README.md)。
 - **Windows**：Windows 11 x64，Rust 原生 Win32（Cargo workspace 在 `windows/`），见 [windows/README.md](windows/README.md)。
+- **官网**：[site/](site/README.md) 为静态落地页，猫爪素材从 `art/` 复制到 `site/assets/paws/`。
 
 ## 构建与测试
 
