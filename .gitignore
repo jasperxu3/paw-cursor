@@ -22,3 +22,6 @@ windows/target/
 .claude/
 .codex/
 .agents/
+
+# 官网本地下载包（实际从 GitHub Release 下载）
+site/downloads/

@@ -9,8 +9,8 @@ cd site && python3 -m http.server 8787   # 打开 http://localhost:8787/
 参数：`?lang=zh|en`、`?static=1` 跳过开场动画（截图用）、`?paw=<id>` 指定猫爪、`?system=1` 以「已还原」状态打开。
 
 ## 下载与素材
-- `index.html` 中的 `LINKS` 对应 GitHub Releases 的 Mac 和 Windows x64 安装包。发布新版时与仓库首页的下载链接一起更新。
-- 顶部下载按钮和主按钮按访问者的系统选择版本，另一个平台可从次按钮下载。
+- `index.html` 中的 `LINKS` 指向 GitHub Release 里的 `PawCursor-<版本>-mac.dmg` 和 `PawCursor-<版本>-windows-x64.exe`（dmg 由 Release 里的 Mac 应用制作，exe 取自 Windows ZIP）。发新版时先把这两个文件传到 Release，再更新这里和仓库首页的下载链接。
+- Mac 与 Windows 桌面端的顶部下载按钮和主按钮按系统选择版本，手机、平板和无法识别的平台点击顶部下载时可选择版本。
 - 热点写在 JS 的 `HOT_ALL`，来自各 `art/<id>/paw.json`；换图后需同步。
 
 ## 图标
