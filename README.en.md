@@ -16,6 +16,8 @@ Turn your cursor into a little cat paw on macOS or Windows.
 
 macOS 14+ (Apple silicon) · Windows 11 x64
 
+<img src=".github/readme/site-en.png" width="720" alt="Paw Cursor website screenshot">
+
 </div>
 
 ## Features
