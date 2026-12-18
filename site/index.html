@@ -49,7 +49,7 @@ svg.ln{position:absolute;overflow:visible;pointer-events:none;fill:none;stroke:v
 .logo .ic img{width:100%;height:100%;display:block;border-radius:22.4%}
 .logo b{font:600 21px/1 var(--disp);letter-spacing:-.01em}
 html[lang^="zh"] .logo b{font-family:"Fredoka","Chill Round",sans-serif}
-.nav-r{display:flex;align-items:center;gap:12px}
+.nav-r{position:relative;display:flex;align-items:center;gap:12px}
 .lang{display:flex;padding:3px;border-radius:999px;background:var(--bg2)}
 .lang button{border:0;background:none;height:30px;min-width:38px;padding:0 10px;border-radius:999px;font:600 14px/1 var(--body);color:var(--ink2)}
 .lang button[aria-pressed="true"]{background:#fff;color:var(--ink);box-shadow:0 1px 2px rgba(90,42,10,.12)}
@@ -69,7 +69,17 @@ h1 span{display:block}
 em.u{font-style:normal;color:var(--deep);position:relative;display:inline-block;white-space:nowrap}
 em.u svg{left:-2%;bottom:-.06em;width:104%;height:.2em;stroke-width:3.2}
 .sub{max-width:620px;margin:16px auto 0;font-size:19px;line-height:1.65;color:var(--ink2);text-wrap:balance}
-.actions{margin-top:24px;display:flex;gap:12px;justify-content:center}
+.actions{margin-top:24px;display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+.download-tip{font:500 14px/1.6 var(--body);color:var(--ink2);text-wrap:balance;word-break:normal}
+.actions .download-tip{flex-basis:100%;order:1}
+.download-options a{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:10px;border-radius:10px;color:var(--ink);text-decoration:none;font-size:15px}
+.download-options a:hover{background:var(--cream)}
+.download-options small{color:var(--ink2);font-size:12px}
+.nav-r .download-tip,.download-options{position:absolute;top:calc(100% + 10px);right:0;z-index:5;width:min(352px,calc(100vw - 40px));padding:10px 14px;border-radius:14px;background:#fff;border:1px solid var(--line);box-shadow:0 6px 22px rgba(90,42,10,.1)}
+
+.nav-r .download-options{width:min(292px,calc(100vw - 40px));padding:6px}
+.nav-r [hidden]{display:none}
+#pickDownload{border:0}
 
 /* ---------- sticker shelf ---------- */
 .shelf-wrap{position:relative;margin:22px auto 0;display:flex;flex-direction:column;align-items:center;width:max-content;max-width:100%}
@@ -116,25 +126,14 @@ em.u svg{left:-2%;bottom:-.06em;width:104%;height:.2em;stroke-width:3.2}
 .brand-sub{display:flex;align-items:center;gap:5px;height:14px;line-height:14px;font-size:10px;font-weight:600;color:var(--text-2);white-space:nowrap}
 .live-dot{width:5px;height:5px;border-radius:50%;background:var(--green);box-shadow:0 0 0 2.5px var(--green-soft);flex:none;transition:background-color .22s,box-shadow .22s}
 .is-sys .live-dot{background:var(--text-3);box-shadow:0 0 0 2.5px rgba(154,156,168,.12)}
-.restore-btn{flex:none;height:28px;padding:0 10px 0 8px;border-radius:999px;display:inline-flex;align-items:center;gap:4px;background:var(--card);border:1px solid var(--border-strong);color:var(--text);font-size:10.5px;font-weight:700;letter-spacing:-.005em;white-space:nowrap;box-shadow:0 1px 2px rgba(24,20,16,.035),inset 0 1px 0 var(--inset-hi);transition:background-color .18s,border-color .18s,color .18s,transform .12s}
-.restore-btn:hover{border-color:var(--border-hover)}
-.restore-btn:active{transform:scale(.96)}
-.restore-btn svg{opacity:.78;flex:none}
-.restore-btn.is-default{background:var(--soft);border-color:var(--border);color:var(--text-3);box-shadow:none;cursor:default}
-.restore-btn.is-default:hover{border-color:var(--border)}
-.restore-btn.is-default:active{transform:none}
-.restore-btn.is-default svg{opacity:.5}
-.view{height:459px;padding:2px 14px 14px}
+.view{padding:2px 14px 14px}
 .stage-card{padding:10px;border-radius:20px;background:var(--stage-card);box-shadow:0 1px 2px rgba(24,20,16,.025),inset 0 0 0 1px var(--border),inset 0 1px 0 var(--inset-hi)}
 .stage-meta{height:18px;padding:0 3px;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;gap:8px}
 .stage-kicker{font-size:13.5px;font-weight:700;letter-spacing:-.01em;line-height:1.2;color:#1D1D22}
-.stage-state{display:inline-flex;align-items:center;gap:4px;font-size:9.5px;font-weight:600;color:var(--text-3);white-space:nowrap}
-.stage-state .sep{opacity:.5}
-.stage-state .mono{color:var(--text-2);font:600 9.2px/1 var(--mono)}
 .stage-view{position:relative;height:128px;border-radius:16px;overflow:hidden;display:grid;place-items:center;background-color:var(--stage);background-image:radial-gradient(72% 86% at 50% 42%,var(--stage-glow) 0%,rgba(255,255,255,0) 68%);border:1px solid var(--border);box-shadow:inset 0 1px 2px rgba(30,22,14,.035),0 1px 0 var(--inset-hi)}
 .stage-view::before{content:"";position:absolute;inset:0;background-image:radial-gradient(var(--stage-dot) .8px,transparent .9px);background-size:12px 12px;background-position:50% 50%;-webkit-mask-image:radial-gradient(circle at 50% 50%,#000 0%,rgba(0,0,0,.5) 44%,transparent 76%);mask-image:radial-gradient(circle at 50% 50%,#000 0%,rgba(0,0,0,.5) 44%,transparent 76%);pointer-events:none}
 .stage-disc{position:absolute;width:108px;height:108px;border-radius:50%;background:radial-gradient(circle at 50% 32%,var(--disc-hi) 0%,var(--disc-bg) 78%);border:1px solid var(--disc-border);box-shadow:var(--disc-shadow),inset 0 1px 0 var(--inset-hi);pointer-events:none}
-.preview-img{position:relative;z-index:2;width:67px;height:67px;object-fit:contain;pointer-events:none;filter:drop-shadow(0 9px 9px rgba(74,44,14,.18));transform:translate(var(--tx,0%),var(--ty,0%));transition:width .16s cubic-bezier(.2,.8,.2,1),height .16s cubic-bezier(.2,.8,.2,1)}
+.preview-img{position:relative;z-index:2;width:89.6px;height:89.6px;object-fit:contain;pointer-events:none;filter:drop-shadow(0 9px 9px rgba(74,44,14,.18));transform:translate(var(--tx,0%),var(--ty,0%));transition:width .16s cubic-bezier(.2,.8,.2,1),height .16s cubic-bezier(.2,.8,.2,1)}
 .preview-img.is-pop{animation:previewPop .28s cubic-bezier(.2,.85,.3,1)}
 @keyframes previewPop{0%{transform:translate(var(--tx,0%),var(--ty,0%)) scale(.9);opacity:.55}58%{transform:translate(var(--tx,0%),var(--ty,0%)) scale(1.045);opacity:1}100%{transform:translate(var(--tx,0%),var(--ty,0%)) scale(1);opacity:1}}
 .sys-ico{display:none;position:relative;z-index:2;width:64px;height:64px;color:#1D1D22;overflow:visible;pointer-events:none;filter:drop-shadow(0 4px 3px rgba(30,22,14,.16))}
@@ -164,36 +163,6 @@ html:not([lang^="zh"]) .state-pill{font-size:9.5px}
 .tile-name{font-size:9.8px;font-weight:600;color:var(--text-2);line-height:1.1;letter-spacing:-.01em;white-space:nowrap}
 html:not([lang^="zh"]) .tile-name{font-size:9.2px;letter-spacing:-.015em}
 .paw-tile.is-selected .tile-name{color:var(--text);font-weight:700}
-.size-card{margin-top:12px;padding:10px 12px 9px;border-radius:18px;background:var(--panel);box-shadow:0 1px 2px rgba(24,20,16,.025),inset 0 0 0 1px var(--border),inset 0 1px 0 var(--inset-hi)}
-.size-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.size-label{font-size:11px;font-weight:700;letter-spacing:-.005em;color:var(--text);white-space:nowrap}
-.size-reset{display:inline-flex;align-items:center;gap:3px;height:24px;padding:0 7px;border-radius:8px;background:var(--card);border:1px solid var(--border-strong);color:var(--text-2);font-size:9.2px;font-weight:600;white-space:nowrap;box-shadow:0 1px 2px rgba(24,20,16,.03),inset 0 1px 0 var(--inset-hi);transition:color .18s,border-color .18s,transform .12s}
-.size-reset:hover{color:var(--text);border-color:var(--border-hover)}
-.size-reset:active{transform:scale(.96)}
-.size-reset svg{opacity:.65}
-.size-reset .w{display:none}
-.size-reset .m{font-family:var(--mono)}
-html:not([lang^="zh"]) .size-reset .w{display:inline}
-.slider-row{display:flex;align-items:center;gap:8px;margin-top:5px}
-.slider-shell{position:relative;flex:1 1 0;min-width:0;display:flex;align-items:center}
-.size-popper{position:absolute;left:var(--pl,0px);bottom:calc(100% + 8px);z-index:8;height:22px;padding:0 9px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;background:#2B292E;color:#fff;font-family:var(--mono);font-size:9.8px;font-weight:700;letter-spacing:-.01em;line-height:1;white-space:nowrap;box-shadow:0 8px 16px -8px rgba(20,16,12,.48),0 1px 2px rgba(20,16,12,.18),inset 0 1px 0 rgba(255,255,255,.10);pointer-events:none;opacity:0;visibility:hidden;transform:translateY(4px) scale(.94);transform-origin:center bottom;transition:opacity .18s,transform .22s cubic-bezier(.2,.85,.25,1),visibility 0s linear .22s}
-.size-popper::after{content:"";position:absolute;left:var(--tail,50%);bottom:-3px;width:7px;height:7px;border-radius:1.5px;background:#2B292E;transform:translateX(-50%) rotate(45deg)}
-.size-popper.is-visible{opacity:1;visibility:visible;transform:none;transition:opacity .16s,transform .2s cubic-bezier(.2,.85,.25,1),visibility 0s}
-.scale-end{flex:0 0 30px;font:600 10.5px/1 var(--mono);letter-spacing:-.02em;color:#4B4D5C;white-space:nowrap}
-.scale-end:last-child{text-align:right}
-.slider-row input[type=range]{flex:1;min-width:0;height:18px;margin:0;padding:0;background:transparent;-webkit-appearance:none;appearance:none;border-radius:999px}
-.slider-row input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:999px;background:linear-gradient(90deg,var(--accent) 0%,var(--accent) var(--fill,50%),var(--track) var(--fill,50%),var(--track) 100%)}
-.slider-row input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:16px;height:16px;margin-top:-6px;border-radius:50%;background:var(--thumb);border:1px solid var(--thumb-border);box-shadow:0 2px 5px rgba(40,25,10,.20),inset 0 1px 0 rgba(255,255,255,.9);transition:transform .15s,box-shadow .15s}
-.slider-row input[type=range]:hover::-webkit-slider-thumb{transform:scale(1.08)}
-.slider-row input[type=range]:active::-webkit-slider-thumb{transform:scale(1.02);box-shadow:0 0 0 4px var(--accent-ring),0 2px 5px rgba(40,25,10,.20)}
-.slider-row input[type=range]:focus-visible{outline:none}
-.slider-row input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 3px var(--accent-ring),0 0 0 1.5px var(--accent),0 2px 5px rgba(40,25,10,.20)}
-.slider-row input[type=range]::-moz-range-track{height:4px;border-radius:999px;background:var(--track)}
-.slider-row input[type=range]::-moz-range-progress{height:4px;border-radius:999px;background:var(--accent)}
-.slider-row input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:var(--thumb);border:1px solid var(--thumb-border);box-shadow:0 2px 5px rgba(40,25,10,.20)}
-.pop-foot{display:flex;align-items:center;justify-content:space-between;gap:14px;height:48px;padding:0 10px 0 14px;background:var(--footer);border-top:1px solid var(--border);pointer-events:none}
-.foot-quit{margin-left:-6px;padding:0 7px;height:28px;display:inline-flex;align-items:center;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--text-3);font-size:10.5px;font-weight:600;white-space:nowrap}
-.foot-btn{height:29px;padding:0 7px;border-radius:9px;display:inline-flex;align-items:center;gap:4px;background:#fff;border:1px solid rgba(0,0,0,.09);color:var(--text);font-size:10.5px;font-weight:600;white-space:nowrap;box-shadow:0 1px 2px rgba(0,0,0,.04)}
 
 /* ---------- prints / footer ---------- */
 .prints{position:fixed;inset:0;pointer-events:none;z-index:50;overflow:hidden}
@@ -220,6 +189,7 @@ html:not([lang^="zh"]) .size-reset .w{display:inline}
   .hero{padding-top:20px}
   .sub{font-size:17px;margin-top:16px}
   .actions{flex-direction:column;margin-top:24px}
+  .actions .download-tip{order:0;flex-basis:auto}
   .btn-l{width:100%}
   .shelf-wrap{margin-top:32px;width:100%}
   .shelf{display:grid;grid-template-columns:repeat(4,1fr);gap:12px 4px;justify-items:center;width:100%;max-width:340px}
@@ -254,7 +224,12 @@ html:not([lang^="zh"]) .size-reset .w{display:inline}
       <div class="lang" role="group" aria-label="Language">
         <button type="button" data-lang="zh" aria-pressed="true" lang="zh">中</button><button type="button" data-lang="en" aria-pressed="false" lang="en">EN</button>
       </div>
-      <a class="btn btn-s" id="dlTop" href="#" data-i="dl">下载</a>
+      <a class="btn btn-s" id="dlTop" download data-i="dl">下载</a>
+      <button hidden id="pickDownload" class="btn btn-s" aria-controls="downloadOptions" aria-expanded="false" data-i="dl">下载</button>
+      <div hidden class="download-options" id="downloadOptions">
+        <a download data-os="mac"><span data-i="dlMac"></span><small>Apple Silicon · DMG</small></a>
+        <a download data-os="windows"><span data-i="dlWin"></span><small>x64 · EXE</small></a>
+      </div>
     </nav>
   </header>
 
@@ -263,8 +238,8 @@ html:not([lang^="zh"]) .size-reset .w{display:inline}
     <h1 class="rise" style="--i:0"><span id="h1a"></span><span id="h1b"></span></h1>
     <p class="sub rise" style="--i:1" data-i="sub"></p>
     <div class="actions rise" style="--i:2">
-      <a class="btn btn-l btn-main" id="btnMain" href="#"></a>
-      <a class="btn btn-l btn-alt" id="btnAlt" href="#"></a>
+      <a class="btn btn-l btn-main" id="btnMain" download></a>
+      <a class="btn btn-l btn-alt" id="btnAlt" download></a>
     </div>
 
     <div class="shelf-wrap rise" style="--i:3">
@@ -312,16 +287,11 @@ html:not([lang^="zh"]) .size-reset .w{display:inline}
             <span class="brand-name">Paw Cursor</span>
             <span class="brand-sub" id="headSub"><span class="live-dot" aria-hidden="true"></span><span id="headText"></span></span>
           </div>
-          <button type="button" class="restore-btn" id="restoreBtn">
-            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.6-6.3L3 8"/><path d="M3 3.2v4.8h4.8"/></svg>
-            <span id="restoreLabel"></span>
-          </button>
         </header>
         <div class="view">
           <section class="stage-card" aria-label="preview">
             <div class="stage-meta">
               <span class="stage-kicker" id="kicker"></span>
-              <span class="stage-state"><span id="stLabel"></span><span class="sep" aria-hidden="true" id="stSep">·</span><span class="mono" id="stPt">32 pt</span></span>
             </div>
             <div class="stage-view" id="stageView">
               <span class="stage-disc" aria-hidden="true"></span>
@@ -338,28 +308,7 @@ html:not([lang^="zh"]) .size-reset .w{display:inline}
             </div>
           </section>
           <div class="paw-grid" id="pawGrid" role="radiogroup" aria-label="paws"></div>
-          <section class="size-card">
-            <div class="size-head">
-              <div class="size-label" data-i="size">指针尺寸</div>
-              <button type="button" class="size-reset" id="sizeReset" aria-label="1.0×">
-                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.6-6.3L3 8"/><path d="M3 3.2v4.8h4.8"/></svg>
-                <span class="w">Reset</span><span class="m">1.0×</span>
-              </button>
-            </div>
-            <div class="slider-row">
-              <span class="scale-end">0.5×</span>
-              <div class="slider-shell" id="shell">
-                <div class="size-popper" id="popper" aria-hidden="true">1.0× · 32 pt</div>
-                <input type="range" id="slider" min="16" max="32" step="1" value="32">
-              </div>
-              <span class="scale-end">1.0×</span>
-            </div>
-          </section>
         </div>
-        <footer class="pop-foot" aria-hidden="true">
-          <button type="button" class="foot-quit" tabindex="-1" data-i="quit">退出应用</button>
-          <button type="button" class="foot-btn" tabindex="-1"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.25 10.53 L21.52 10.76 L21.52 13.24 L19.25 13.47 L18.17 16.09 L19.61 17.85 L17.85 19.61 L16.09 18.17 L13.47 19.25 L13.24 21.52 L10.76 21.52 L10.53 19.25 L7.91 18.17 L6.15 19.61 L4.39 17.85 L5.83 16.09 L4.75 13.47 L2.48 13.24 L2.48 10.76 L4.75 10.53 L5.83 7.91 L4.39 6.15 L6.15 4.39 L7.91 5.83 L10.53 4.75 L10.76 2.48 L13.24 2.48 L13.47 4.75 L16.09 5.83 L17.85 4.39 L19.61 6.15 L18.17 7.91Z"/><circle cx="12" cy="12" r="3.1"/></svg><span data-i="settings">设置</span></button>
-        </footer>
       </section>
     </div>
   </section>
@@ -370,10 +319,7 @@ html:not([lang^="zh"]) .size-reset .w{display:inline}
 <div class="prints" id="prints" aria-hidden="true"></div>
 
 <script>
-const LINKS = {
-  mac: 'https://github.com/jasperxu3/paw-cursor/releases/download/v1.4.0/PawCursor-1.4.0-mac.zip',
-  windows: 'https://github.com/jasperxu3/paw-cursor/releases/download/v1.4.0/PawCursor-1.4.0-windows-x64.zip'
-};
+const LINKS = {mac:'https://github.com/jasperxu3/paw-cursor/releases/download/v1.4.0/PawCursor-1.4.0-mac.dmg', windows:'https://github.com/jasperxu3/paw-cursor/releases/download/v1.4.0/PawCursor-1.4.0-windows-x64.exe'};
 
 const PAWS = [
   {id:'orange',zh:'橘猫爪',en:'Orange Tabby',c:'#FEA846'},
@@ -401,10 +347,11 @@ const T = {
   dl:'下载', h1a:'让你的鼠标', h1b:'长出一只<em class="u">猫爪<svg class="ln draw" style="--i:0" viewBox="0 0 100 12" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M2 7 C10 1 18 12 30 6 S50 2 62 7 S86 11 98 4"/></svg></em>',
   sub:'来把你的电脑指针换成小猫爪叭～',
   dlMac:'下载 Mac 版', dlWin:'下载 Windows 版',
+  tipMac:'Mac 首次打开到「系统设置 → 隐私与安全性」点「仍要打开」。',
+  tipWin:'Windows 版首次运行点「更多信息 → 仍要运行」。',
   group:'挑一只猫爪',
   c_arrow:'默认', c_link:'链接', c_text:'文字', c_grab:'抓取', c_wait:'等待', c_dis:'禁用',
-  size:'指针尺寸', quit:'退出应用', settings:'设置',
-  on:'全局猫爪已开启', off:'系统原生鼠标', restore:'还原系统鼠标', restored:'已是系统鼠标', sysName:'系统原生鼠标', sysArrow:'系统箭头',
+  on:'全局猫爪已开启', off:'系统原生鼠标', sysName:'系统原生鼠标', sysArrow:'系统箭头',
   stage:'光标实时预览', states:'光标形态预览', paws:'选择猫爪皮肤', popAria:'Paw Cursor 小视窗（演示）',
   prev:'{paw} · {cur}光标预览'
  },
@@ -414,10 +361,11 @@ const T = {
   dl:'Download', h1a:'Give your cursor', h1b:'a little <em class="u">paw<svg class="ln draw" style="--i:0" viewBox="0 0 100 12" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M2 7 C10 1 18 12 30 6 S50 2 62 7 S86 11 98 4"/></svg></em>.',
   sub:'Every pointer on your Mac or PC becomes a cat’s paw. Eight paws to pick from, back to normal in one click.',
   dlMac:'Download for Mac', dlWin:'Download for Windows',
+  tipMac:'If your Mac blocks the first launch, go to System Settings → Privacy & Security and click “Open Anyway”.',
+  tipWin:'If Windows shows a warning on first launch, click “More info” → “Run anyway”.',
   group:'Pick a paw',
   c_arrow:'Default', c_link:'Link', c_text:'Text', c_grab:'Grab', c_wait:'Wait', c_dis:'Blocked',
-  size:'Cursor Size', quit:'Quit App', settings:'Settings',
-  on:'Paw Cursor Active', off:'System Default', restore:'Restore System', restored:'System Active', sysName:'System Default', sysArrow:'System Arrow',
+  on:'Paw Cursor Active', off:'System Default', sysName:'System Default', sysArrow:'System Arrow',
   stage:'Live cursor preview', states:'Cursor state preview', paws:'Pick a paw skin', popAria:'Paw Cursor popover (demo)',
   prev:'{paw} · {cur} cursor preview'
  }
@@ -436,7 +384,7 @@ if (lang!=='zh' && lang!=='en') lang = store.get('pc-lang');
 if (lang!=='zh' && lang!=='en') lang = (navigator.language||'').toLowerCase().startsWith('zh') ? 'zh':'en';
 let pawId = store.get('pc-paw');
 if (!PAWS.some(p=>p.id===pawId)) pawId='orange';
-const S = {system:false, cursor:'arrow', pt:32};
+const S = {system:false, cursor:'arrow'};
 const cur = ()=>PAWS.find(p=>p.id===pawId);
 const base = id=>`assets/paws/${id}/`;
 const rnd=(a,b)=>a+Math.random()*(b-a);
@@ -453,7 +401,6 @@ function buildCursors(){
   cursorStyle.textContent = `
 html,body{${cur2(id,'arrow','auto')}}
 a,button,[role="radio"],label[for],summary,input[type="range"]{${cur2(id,'link','pointer')}}
-.restore-btn.is-default{cursor:auto}
 `;
 }
 
@@ -478,14 +425,54 @@ function applyLang(){
   $$('.paw-tile .tile-name').forEach((n,i)=>n.textContent=PAWS[i][lang]);
   setupDownloads(); renderAll(false);
 }
-const OS = /Windows/i.test(navigator.userAgent) ? 'windows' : 'mac';
+const ua=navigator.userAgent;
+const mobile=/Android|Mobile|iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints>1);
+const OS=mobile ? null : /Windows NT/i.test(ua) ? 'windows' : /Macintosh/i.test(ua) ? 'mac' : null;
+const picker=$('#pickDownload'), options=$('#downloadOptions'), topLink=$('#dlTop');
+const downloadTip=document.createElement('p');
+downloadTip.className='download-tip';
+downloadTip.setAttribute('role','status');
+function toggleOptions(show){
+  options.hidden=!show;
+  picker.setAttribute('aria-expanded',String(show));
+}
+picker.addEventListener('click',()=>{
+  downloadTip.remove();
+  toggleOptions(options.hidden);
+});
+for(const link of $$('a[download]')){
+  link.addEventListener('click',()=>{
+    const fromMenu=options.contains(link);
+    if(fromMenu) picker.focus();
+    toggleOptions(false);
+    downloadTip.dataset.key=link.dataset.os==='windows'?'tipWin':'tipMac';
+    (fromMenu?picker:link).after(downloadTip);
+    downloadTip.textContent=T[lang][downloadTip.dataset.key];
+  });
+}
+document.addEventListener('click',e=>{
+  if(!e.target.closest('#pickDownload, .download-options')) toggleOptions(false);
+  if(!e.target.closest('a[download], .download-tip, .lang')) downloadTip.remove();
+});
+document.addEventListener('keydown',e=>{
+  if(e.key!=='Escape') return;
+  if(!options.hidden) picker.focus();
+  toggleOptions(false);
+  downloadTip.remove();
+});
 function setupDownloads(){
   const t=T[lang];
-  const mac={label:t.dlMac,href:LINKS.mac}, win={label:t.dlWin,href:LINKS.windows};
-  const [a,b]= OS==='windows' ? [win,mac] : [mac,win];
-  const m=$('#btnMain'), s=$('#btnAlt');
-  m.textContent=a.label; m.href=a.href; s.textContent=b.label; s.href=b.href;
-  $('#dlTop').href = OS==='windows'?LINKS.windows:LINKS.mac;
+  topLink.hidden=!OS;
+  picker.hidden=!!OS;
+  if(OS) topLink.dataset.os=OS;
+  $('#btnMain').dataset.os=OS||'mac';
+  $('#btnAlt').dataset.os=OS==='windows'?'mac':'windows';
+  for(const link of $$('a[download][data-os]')){
+    const os=link.dataset.os;
+    link.href=LINKS[os];
+    if(link.closest('.actions')) link.textContent=os==='windows'?t.dlWin:t.dlMac;
+  }
+  if(downloadTip.isConnected) downloadTip.textContent=t[downloadTip.dataset.key];
 }
 
 /* ---------------- 贴纸架 + 8 宫格 ---------------- */
@@ -545,14 +532,9 @@ function choose(id,fromUser){
   renderAll(fromUser||wasSystem);
   if(fromUser){ const b=$(`.paw[data-id="${id}"] .im`); if(b) squash(b); }
 }
-function restore(){
-  if(S.system) return;
-  S.system=true; stopWait(); buildCursors(); renderAll(true);
-}
-
 /* ---------------- 小视窗渲染 ---------------- */
 const stageView=$('#stageView'), previewImg=$('#previewImg'), sysIco=$('#sysIco');
-const pills=$$('.state-pill'), restoreBtn=$('#restoreBtn');
+const pills=$$('.state-pill');
 const offCache=new Map();
 function offsetFor(url,fallback,cb){
   if(offCache.has(url)){ cb(offCache.get(url)); return; }
@@ -571,9 +553,6 @@ function offsetFor(url,fallback,cb){
   };
   im.src=url;
 }
-// 与 Swift String(format:"%.2f") 一致：恰好在中点时四舍五入到偶数（20pt → 0.62）
-const fmtScale=pt=>{ const v=pt*100/32, f=Math.floor(v+1e-9); const r=Math.abs(v-f-.5)<1e-9 ? (f%2===0?f:f+1) : Math.round(v); return (r/100).toFixed(2).replace(/0$/,'')+'×'; };
-let popped=false;
 function setPreviewSrc(url,fallback){
   previewImg.dataset.url=url;
   if(previewImg.getAttribute('src')!==url) previewImg.src=url;
@@ -584,16 +563,9 @@ function renderAll(bounce){
   // 头部
   $('#headSub').classList.toggle('is-sys',sys);
   $('#headText').textContent = sys ? t.off : t.on;
-  restoreBtn.classList.toggle('is-default',sys);
-  restoreBtn.setAttribute('aria-disabled',String(sys));
-  $('#restoreLabel').textContent = sys ? t.restored : t.restore;
   // 舞台
   stageView.classList.toggle('is-system',sys);
   $('#kicker').textContent = sys ? t.sysName : cur()[lang];
-  $('#stLabel').textContent = sys ? t.sysArrow : t['c_'+({arrow:'arrow',link:'link',text:'text',grab:'grab',wait:'wait',disabled:'dis'})[S.cursor]];
-  $('#stPt').textContent=S.pt+' pt';
-  const px=+(S.pt*2.8).toFixed(1);
-  previewImg.style.width=previewImg.style.height=px+'px';
   if(!sys){
     setPreviewSrc(base(pawId)+(S.cursor==='wait'&&waitTimer?`wait-${nn(frame)}@10x.png`:c.file),c);
     previewImg.alt=t.prev.replace('{paw}',cur()[lang]).replace('{cur}',t['c_'+({arrow:'arrow',link:'link',text:'text',grab:'grab',wait:'wait',disabled:'dis'})[S.cursor]]);
@@ -609,7 +581,6 @@ function renderAll(bounce){
   if(S.cursor==='wait'&&!sys) startWait(); else stopWait();
 }
 pills.forEach(p=>p.addEventListener('click',()=>{ if(S.system) return; S.cursor=p.dataset.cursor; renderAll(true); }));
-restoreBtn.addEventListener('click',restore);
 
 /* 等待态：24 帧循环 */
 const nn=n=>String(n).padStart(2,'0');
@@ -623,36 +594,12 @@ function startWait(){
 }
 function stopWait(){ if(waitTimer){clearInterval(waitTimer);waitTimer=0;} frame=1; }
 
-/* 指针尺寸 */
-const slider=$('#slider'), popper=$('#popper'), shell=$('#shell');
-let sdown=false, hideT=0;
-function posPopper(){
-  const w=shell.offsetWidth, iw=slider.offsetWidth; if(!w||!iw) return;
-  const ratio=(S.pt-16)/16, thumb=slider.offsetLeft+8+ratio*(iw-16);
-  const bw=popper.offsetWidth||84, left=Math.max(2,Math.min(thumb-bw/2,w-bw-2));
-  popper.style.setProperty('--pl',left.toFixed(1)+'px'); popper.style.setProperty('--tail',Math.max(11,Math.min(bw-11,thumb-left)).toFixed(1)+'px');
-}
-function showPopper(){ clearTimeout(hideT); popper.textContent=fmtScale(S.pt)+' · '+S.pt+' pt'; popper.classList.add('is-visible'); posPopper(); }
-function hidePopper(ms){ clearTimeout(hideT); hideT=setTimeout(()=>{ if(!sdown) popper.classList.remove('is-visible'); },ms); }
-function setSize(pt){
-  S.pt=pt; slider.value=pt; slider.style.setProperty('--fill',`calc(8px + (100% - 16px) * ${(pt-16)/16})`);
-  $('#stPt').textContent=pt+' pt'; const px=+(pt*2.8).toFixed(1);
-  previewImg.style.width=previewImg.style.height=px+'px';
-  popper.textContent=fmtScale(pt)+' · '+pt+' pt'; posPopper();
-}
-slider.addEventListener('input',()=>{ setSize(+slider.value); showPopper(); if(!sdown) hidePopper(1100); });
-slider.addEventListener('pointerdown',()=>{ sdown=true; showPopper(); });
-addEventListener('pointerup',()=>{ if(sdown){ sdown=false; hidePopper(260); } });
-slider.addEventListener('blur',()=>{ sdown=false; hidePopper(120); });
-$('#sizeReset').addEventListener('click',()=>{ setSize(32); showPopper(); hidePopper(900); });
-
 /* 小视窗缩放：桌面 1.1，平板 1.0，手机收窄到放得下 */
 function fitPopover(){
   const sc=$('#scene'), pop=$('#popover');
   const baseZ = innerWidth>1100 ? 1.1 : 1;
   const z=Math.max(.6,Math.min(baseZ,(sc.clientWidth-(innerWidth<=760?24:56))/328));
   pop.style.zoom=z.toFixed(3);
-  posPopper();
 }
 addEventListener('resize',fitPopover);
 
@@ -684,7 +631,6 @@ $$('.lang button').forEach(b=>b.addEventListener('click',()=>{ lang=b.dataset.la
 /* ---------------- start ---------------- */
 if(qs.get('paw') && PAWS.some(p=>p.id===qs.get('paw'))) pawId=qs.get('paw');
 if(qs.get('system')==='1') S.system=true;  // 仅用于截图/测试
-setSize(S.pt);
 applyLang(); buildCursors(); fitPopover();
 if(document.fonts) document.fonts.ready.then(()=>{ fitPopover(); });
 if(!qs.has('static') && !RM.matches){
