@@ -16,7 +16,9 @@
 
 macOS 14+（Apple 芯片） · Windows 11 x64
 
-<img src=".github/readme/site-zh.png" width="720" alt="Paw Cursor 官网截图">
+官网：[paw.framelet.cn](https://paw.framelet.cn/)
+
+<a href="https://paw.framelet.cn/"><img src=".github/readme/site-zh.png" width="720" alt="Paw Cursor 官网截图"></a>
 
 </div>
 
